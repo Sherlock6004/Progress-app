@@ -2,7 +2,7 @@
 // Kurallar burada tek yerde toplanır: 3 aktif görev kilidi, soft delete,
 // revision/updatedAt güncelleme, ana görev yüzdesinin otomatik hesaplanması.
 
-import { db, nowISO, withMeta } from './database.js'
+import { db, newId, nowISO, SYSTEM_CATEGORY_KEYS, withMeta } from './database.js'
 import {
   calculateTaskProgress,
   isValidWeight,
@@ -23,11 +23,19 @@ export const TASK_STATUS = Object.freeze({
 })
 const ALL_STATUSES = Object.values(TASK_STATUS)
 
+// Dersler ayrı bir tabloda değil, tasks tablosunda type: 'course' olarak tutulur.
+export const TASK_TYPE = Object.freeze({
+  STANDARD: 'standard',
+  COURSE: 'course',
+})
+const ALL_TYPES = Object.values(TASK_TYPE)
+
 export const ERROR_CODES = Object.freeze({
   ACTIVE_LIMIT: 'ACTIVE_LIMIT',
   NOT_FOUND: 'NOT_FOUND',
   INVALID_INPUT: 'INVALID_INPUT',
   INVALID_STATE: 'INVALID_STATE',
+  SYSTEM_CATEGORY_MISSING: 'SYSTEM_CATEGORY_MISSING',
 })
 
 // Arayüzün yakalayıp kullanıcıya gösterebileceği, Türkçe mesajlı hata türü.
@@ -112,6 +120,45 @@ function assertEditable(task) {
   }
 }
 
+// Sistem kategorisini değişmez systemKey'inden bulur; bulamazsa null döner.
+// (Ada bakılmaz, yedek/yaklaşık eşleşme yoktur: yanlış kategoriye bağlamaktansa bulunamasın.)
+function lookupSystemCategory(categories, systemKey) {
+  return (
+    categories.find((c) => !c.isDeleted && c.isSystem === true && c.systemKey === systemKey) ??
+    null
+  )
+}
+
+// Yazma işlemleri için: Üniversite kategorisi yoksa açık bir hata fırlatır.
+function findUniversityCategory(categories) {
+  const category = lookupSystemCategory(categories, SYSTEM_CATEGORY_KEYS.UNIVERSITY)
+  if (!category) {
+    throw fail(ERROR_CODES.SYSTEM_CATEGORY_MISSING, 'Üniversite sistem kategorisi bulunamadı.')
+  }
+  return category
+}
+
+// Alt görevleri tek sorguda çekip görevlere bağlar (liste ekranları için).
+async function attachSubtasks(tasks) {
+  const ids = tasks.map((t) => t.id)
+  const subtasks = await db.subtasks
+    .where('taskId')
+    .anyOf(ids)
+    .filter((s) => !s.isDeleted)
+    .toArray()
+
+  const byTask = new Map()
+  for (const s of subtasks) {
+    if (!byTask.has(s.taskId)) byTask.set(s.taskId, [])
+    byTask.get(s.taskId).push(s)
+  }
+
+  return tasks.map((task) => ({
+    ...task,
+    subtasks: (byTask.get(task.id) ?? []).sort((a, b) => a.order - b.order),
+  }))
+}
+
 // Aktif görev sayısı: status === 'active' VE isDeleted === false.
 // (isDeleted bir boolean olduğu için IndexedDB'de indekslenmez; JS tarafında süzüyoruz.)
 async function countActiveTasks(excludeTaskId = null) {
@@ -146,7 +193,20 @@ async function recalcTaskProgress(task, extra = {}) {
   const progress = calculateTaskProgress(subtasks, useCustomWeights)
 
   const changes = { ...extra }
-  if (progress !== task.progress) changes.progress = progress
+  if (progress !== task.progress) {
+    changes.progress = progress
+    // Yüzde gerçekten değiştiyse geçmişe bir satır düşer (Faz 4 grafikleri bunu okuyacak).
+    // Görev güncellemesiyle aynı transaction içinde olduğu için ikisi birlikte yazılır
+    // ya da ikisi birlikte geri alınır.
+    await db.progressLogs.add({
+      id: newId(),
+      taskId: task.id,
+      categoryId: task.categoryId,
+      previousProgress: task.progress,
+      newProgress: progress,
+      recordedAt: nowISO(),
+    })
+  }
 
   if (Object.keys(changes).length > 0) {
     await db.tasks.update(task.id, bump(task, changes))
@@ -167,7 +227,7 @@ export async function getActiveTaskCount() {
   return countActiveTasks()
 }
 
-// Verilen statüdeki görevleri alt görevleriyle birlikte döndürür.
+// Verilen statüdeki görevleri (standart + ders) alt görevleriyle birlikte döndürür.
 export async function getTasksWithSubtasks(status) {
   const tasks = await db.tasks
     .where('status')
@@ -175,23 +235,7 @@ export async function getTasksWithSubtasks(status) {
     .filter((t) => !t.isDeleted)
     .toArray()
 
-  const ids = tasks.map((t) => t.id)
-  const subtasks = await db.subtasks
-    .where('taskId')
-    .anyOf(ids)
-    .filter((s) => !s.isDeleted)
-    .toArray()
-
-  const byTask = new Map()
-  for (const s of subtasks) {
-    if (!byTask.has(s.taskId)) byTask.set(s.taskId, [])
-    byTask.get(s.taskId).push(s)
-  }
-
-  const result = tasks.map((task) => ({
-    ...task,
-    subtasks: (byTask.get(task.id) ?? []).sort((a, b) => a.order - b.order),
-  }))
+  const result = await attachSubtasks(tasks)
 
   // Aktif: eskiden yeniye (slot sırası sabit kalsın). Diğerleri: yeniden eskiye.
   if (status === TASK_STATUS.ACTIVE) {
@@ -202,6 +246,31 @@ export async function getTasksWithSubtasks(status) {
     result.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   }
   return result
+}
+
+// Üniversite sayfası: type === 'course' olan, silinmemiş tüm dersler (her statüden),
+// konularıyla birlikte. Sıra: aktif -> havuz -> arşiv, kendi içinde alfabetik.
+export async function getCourses() {
+  const courses = await db.tasks
+    .where('type')
+    .equals(TASK_TYPE.COURSE)
+    .filter((t) => !t.isDeleted)
+    .toArray()
+
+  const rank = { [TASK_STATUS.ACTIVE]: 0, [TASK_STATUS.BACKLOG]: 1, [TASK_STATUS.ARCHIVED]: 2 }
+  const result = await attachSubtasks(courses)
+  result.sort(
+    (a, b) =>
+      (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || a.title.localeCompare(b.title, 'tr')
+  )
+  return result
+}
+
+// Arayüz için: kategori yoksa null döner (hata fırlatmaz). Canlı sorgunun (useLiveQuery)
+// içinde fırlayan bir hata sayfanın çizimini çökerteceği için, "yok" durumunu arayüz
+// kendisi gösterir; asıl koruma createTask içindeki findUniversityCategory'dedir.
+export async function getUniversityCategory() {
+  return lookupSystemCategory(await db.categories.toArray(), SYSTEM_CATEGORY_KEYS.UNIVERSITY)
 }
 
 /* ---------- KATEGORİ ---------- */
@@ -241,7 +310,11 @@ export async function createTask({
   categoryId,
   status = TASK_STATUS.BACKLOG,
   useCustomWeights = false,
+  type = TASK_TYPE.STANDARD,
 }) {
+  if (!ALL_TYPES.includes(type)) {
+    throw fail(ERROR_CODES.INVALID_INPUT, 'Geçersiz görev türü.')
+  }
   if (status !== TASK_STATUS.ACTIVE && status !== TASK_STATUS.BACKLOG) {
     throw fail(ERROR_CODES.INVALID_INPUT, 'Yeni görev "aktif" veya "bekleme havuzu" olarak başlayabilir.')
   }
@@ -250,16 +323,30 @@ export async function createTask({
   // Kontrol ve ekleme AYNI transaction'da: iki işlem aynı anda gelse bile
   // sıraya girerler, 4. aktif görev araya kaçamaz.
   return db.transaction('rw', db.tasks, db.categories, async () => {
-    const category = await db.categories.get(categoryId)
-    if (!category || category.isDeleted) {
-      throw fail(ERROR_CODES.INVALID_INPUT, 'Geçerli bir kategori seç.')
+    let finalCategoryId = categoryId
+
+    if (type === TASK_TYPE.COURSE) {
+      // Dersler her zaman Üniversite sistem kategorisine bağlanır. categoryId verilmezse
+      // otomatik bulunur; başka bir kategori verilirse reddedilir. Kategori yoksa
+      // (silinmiş/bozuk veri) fallback yapılmaz, açık bir hata fırlar.
+      const university = findUniversityCategory(await db.categories.toArray())
+      if (categoryId && categoryId !== university.id) {
+        throw fail(ERROR_CODES.INVALID_INPUT, 'Dersler "Üniversite" kategorisinde oluşturulmalı.')
+      }
+      finalCategoryId = university.id
+    } else {
+      const category = await db.categories.get(categoryId)
+      if (!category || category.isDeleted) {
+        throw fail(ERROR_CODES.INVALID_INPUT, 'Geçerli bir kategori seç.')
+      }
     }
+
     if (status === TASK_STATUS.ACTIVE) await assertActiveSlotFree()
 
     const task = withMeta({
-      categoryId,
+      categoryId: finalCategoryId,
       title: cleanedTitle,
-      type: 'standard',
+      type,
       status,
       progress: 0,
       useCustomWeights: useCustomWeights === true,
@@ -294,7 +381,7 @@ export async function changeTaskStatus(taskId, newStatus) {
 }
 
 export async function setTaskWeightMode(taskId, useCustomWeights) {
-  return db.transaction('rw', db.tasks, db.subtasks, async () => {
+  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, async () => {
     const task = await getLiveTask(taskId)
     assertEditable(task)
     await recalcTaskProgress(task, { useCustomWeights: useCustomWeights === true })
@@ -303,7 +390,7 @@ export async function setTaskWeightMode(taskId, useCustomWeights) {
 
 // Görev silinince bağlı tüm alt görevler de soft delete olur. Fiziksel silme yok.
 export async function softDeleteTask(taskId) {
-  return db.transaction('rw', db.tasks, db.subtasks, async () => {
+  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, async () => {
     const task = await getLiveTask(taskId)
 
     const subtasks = await db.subtasks
@@ -325,7 +412,7 @@ export async function addSubtask(taskId, { title, weight = 1 }) {
   const cleanedTitle = cleanTitle(title)
   const cleanedWeight = parseWeight(weight)
 
-  return db.transaction('rw', db.tasks, db.subtasks, async () => {
+  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, async () => {
     const task = await getLiveTask(taskId)
     assertEditable(task)
 
@@ -356,7 +443,7 @@ export async function updateSubtask(subtaskId, { title, weight } = {}) {
   if (weight !== undefined) changes.weight = parseWeight(weight)
   if (Object.keys(changes).length === 0) return
 
-  return db.transaction('rw', db.tasks, db.subtasks, async () => {
+  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, async () => {
     const subtask = await getLiveSubtask(subtaskId)
     const task = await getLiveTask(subtask.taskId)
     assertEditable(task)
@@ -369,7 +456,7 @@ export async function updateSubtask(subtaskId, { title, weight } = {}) {
 export async function setSubtaskProgress(subtaskId, progress) {
   const value = parseProgress(progress)
 
-  return db.transaction('rw', db.tasks, db.subtasks, async () => {
+  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, async () => {
     const subtask = await getLiveSubtask(subtaskId)
     const task = await getLiveTask(subtask.taskId)
     assertEditable(task)
@@ -382,7 +469,7 @@ export async function setSubtaskProgress(subtaskId, progress) {
 }
 
 export async function softDeleteSubtask(subtaskId) {
-  return db.transaction('rw', db.tasks, db.subtasks, async () => {
+  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, async () => {
     const subtask = await getLiveSubtask(subtaskId)
     const task = await getLiveTask(subtask.taskId)
     assertEditable(task)

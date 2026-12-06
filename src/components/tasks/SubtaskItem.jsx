@@ -2,6 +2,23 @@ import { useState } from 'react'
 
 const QUICK_VALUES = [0, 25, 50, 75, 100]
 
+// Aynı satır bileşeni hem "alt görev" hem de ders "konusu" için kullanılır;
+// yalnızca erişilebilirlik etiketleri değişir.
+const LABELS = {
+  subtask: {
+    title: 'Alt görev başlığı',
+    progress: 'Alt görev ilerlemesi',
+    weight: 'Alt görev ağırlığı',
+    remove: 'Alt görevi sil',
+  },
+  topic: {
+    title: 'Konu başlığı',
+    progress: 'Konu ilerlemesi',
+    weight: 'Konu ağırlığı',
+    remove: 'Konuyu sil',
+  },
+}
+
 // Bu bileşen veritabanını bilmez. Değişiklikleri üst bileşenin verdiği
 // onProgress / onUpdate / onDelete fonksiyonlarıyla bildirir.
 //
@@ -13,11 +30,13 @@ export default function SubtaskItem({
   subtask,
   useCustomWeights,
   disabled = false,
+  kind = 'subtask',
   color = '#40916c',
   onProgress,
   onUpdate,
   onDelete,
 }) {
+  const labels = LABELS[kind] ?? LABELS.subtask
   const [titleDraft, setTitleDraft] = useState(null)
   const [weightDraft, setWeightDraft] = useState(null)
   const [progressDraft, setProgressDraft] = useState(null)
@@ -62,7 +81,7 @@ export default function SubtaskItem({
           value={shownTitle}
           maxLength={120}
           disabled={disabled}
-          aria-label="Alt görev başlığı"
+          aria-label={labels.title}
           onChange={(event) => setTitleDraft(event.target.value)}
           onBlur={commitTitle}
           onKeyDown={blurOnEnter}
@@ -78,7 +97,7 @@ export default function SubtaskItem({
           <button
             type="button"
             onClick={() => onDelete(subtask.id)}
-            aria-label="Alt görevi sil"
+            aria-label={labels.remove}
             className="shrink-0 rounded-md p-1.5 text-ink-soft hover:bg-red-50 hover:text-red-700"
           >
             <svg
@@ -102,7 +121,7 @@ export default function SubtaskItem({
         step={5}
         value={shownProgress}
         disabled={disabled}
-        aria-label="Alt görev ilerlemesi"
+        aria-label={labels.progress}
         onChange={(event) => setProgressDraft(Number(event.target.value))}
         onPointerUp={commitProgress}
         onKeyUp={commitProgress}
@@ -139,7 +158,7 @@ export default function SubtaskItem({
                 min={0.1}
                 step={0.1}
                 value={shownWeight}
-                aria-label="Alt görev ağırlığı"
+                aria-label={labels.weight}
                 onChange={(event) => setWeightDraft(event.target.value)}
                 onBlur={commitWeight}
                 onKeyDown={blurOnEnter}

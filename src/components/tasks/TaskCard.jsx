@@ -17,6 +17,26 @@ import {
 
 const FALLBACK_CATEGORY = { name: 'Kategorisiz', color: '#94a3b8' }
 
+// Lucide "graduation-cap" ikonunun SVG yolları. Paket eklememek için satır içi çiziyoruz.
+function GraduationCapIcon({ className }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" />
+      <path d="M22 10v6" />
+      <path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" />
+    </svg>
+  )
+}
+
 const BTN =
   'min-h-10 rounded-lg px-3.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50'
 const BTN_PRIMARY = `${BTN} bg-forest-800 text-white hover:bg-forest-900`
@@ -46,6 +66,9 @@ export default function TaskCard({
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const archived = task.status === TASK_STATUS.ARCHIVED
+  const isCourse = task.type === 'course'
+  // Ders kartlarında alt görev yerine "konu" denir.
+  const itemWord = isCourse ? 'konu' : 'alt görev'
   const subtasks = task.subtasks ?? []
   const doneCount = subtasks.filter((s) => s.progress >= 100).length
   const isComplete = task.progress >= 100
@@ -91,19 +114,32 @@ export default function TaskCard({
         className="flex cursor-pointer items-start gap-3"
       >
         <div className="min-w-0 flex-1">
-          <span
-            className="inline-block rounded-full px-2.5 py-0.5 text-xs font-medium"
-            style={{ backgroundColor: `${cat.color}1f`, color: cat.color }}
-          >
-            {cat.name}
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className="inline-block rounded-full px-2.5 py-0.5 text-xs font-medium"
+              style={{ backgroundColor: `${cat.color}1f`, color: cat.color }}
+            >
+              {cat.name}
+            </span>
+            {isCourse && (
+              <span
+                title="Üniversite dersi"
+                className="inline-flex items-center gap-1 rounded-full bg-mist px-2.5 py-0.5 text-xs font-medium text-forest-900"
+              >
+                <GraduationCapIcon className="h-3.5 w-3.5" />
+                Ders
+              </span>
+            )}
+          </div>
           <h3 className="mt-1.5 break-words text-base font-semibold text-forest-900">
             {task.title}
           </h3>
           <p className="mt-0.5 text-xs text-ink-soft">
             {subtasks.length === 0
-              ? 'Alt görev yok'
-              : `${doneCount} / ${subtasks.length} alt görev tamamlandı`}
+              ? isCourse
+                ? 'Konu yok'
+                : 'Alt görev yok'
+              : `${doneCount} / ${subtasks.length} ${itemWord} tamamlandı`}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -113,7 +149,7 @@ export default function TaskCard({
           <button
             type="button"
             aria-expanded={expanded}
-            aria-label={expanded ? 'Alt görevleri gizle' : 'Alt görevleri göster'}
+            aria-label={`${isCourse ? 'Konuları' : 'Alt görevleri'} ${expanded ? 'gizle' : 'göster'}`}
             className="rounded-md p-1.5 text-ink-soft hover:bg-leaf-100"
           >
             <svg
@@ -145,7 +181,8 @@ export default function TaskCard({
 
       {!archived && isComplete && (
         <p className="mt-3 rounded-lg bg-leaf-100 px-3 py-2 text-xs text-forest-900">
-          Tüm alt görevler tamamlandı. "Tamamla ve Arşivle" ile görevi bitirebilirsin.
+          {isCourse ? 'Tüm konular tamamlandı' : 'Tüm alt görevler tamamlandı'}. "Tamamla ve
+          Arşivle" ile {isCourse ? 'dersi' : 'görevi'} bitirebilirsin.
         </p>
       )}
 
@@ -157,8 +194,12 @@ export default function TaskCard({
               <p className="text-sm font-medium text-ink">Özel ağırlık</p>
               <p className="text-xs text-ink-soft">
                 {task.useCustomWeights
-                  ? 'Her alt görevin payını kendin belirlersin.'
-                  : 'Tüm alt görevler eşit sayılır.'}
+                  ? isCourse
+                    ? 'Her konunun payını (vize, final, kredi gibi) kendin belirlersin.'
+                    : 'Her alt görevin payını kendin belirlersin.'
+                  : isCourse
+                    ? 'Tüm konular eşit sayılır.'
+                    : 'Tüm alt görevler eşit sayılır.'}
               </p>
             </div>
             <button
@@ -183,8 +224,9 @@ export default function TaskCard({
           {/* Alt görev listesi */}
           {subtasks.length === 0 ? (
             <p className="text-sm text-ink-soft">
-              Henüz alt görev yok. İlerleme yüzdesi, alt görev ekleyip onları
-              ilerlettikçe otomatik hesaplanır.
+              {isCourse
+                ? 'Henüz konu yok. Dersin ilerlemesi, konu ekleyip öğrendikçe %’lerini artırdıkça otomatik hesaplanır.'
+                : 'Henüz alt görev yok. İlerleme yüzdesi, alt görev ekleyip onları ilerlettikçe otomatik hesaplanır.'}
             </p>
           ) : (
             <ul className="space-y-2">
@@ -194,6 +236,7 @@ export default function TaskCard({
                   subtask={subtask}
                   useCustomWeights={task.useCustomWeights}
                   disabled={archived}
+                  kind={isCourse ? 'topic' : 'subtask'}
                   color={cat.color}
                   onProgress={(id, value) => run(() => setSubtaskProgress(id, value))}
                   onUpdate={(id, changes) => run(() => updateSubtask(id, changes))}
@@ -211,8 +254,8 @@ export default function TaskCard({
                 value={newTitle}
                 maxLength={120}
                 onChange={(event) => setNewTitle(event.target.value)}
-                placeholder="Yeni alt görev ekle…"
-                aria-label="Yeni alt görev başlığı"
+                placeholder={isCourse ? 'Yeni konu ekle…' : 'Yeni alt görev ekle…'}
+                aria-label={isCourse ? 'Yeni konu başlığı' : 'Yeni alt görev başlığı'}
                 className="min-w-0 flex-1 rounded-lg border border-leaf-200 px-3 py-2 text-sm focus:border-forest-700 focus:outline-none"
               />
               <button type="submit" disabled={!newTitle.trim()} className={BTN_SOFT}>
@@ -280,9 +323,9 @@ export default function TaskCard({
         </button>
       </div>
 
-      <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)} title="Görev silinsin mi?">
+      <Modal open={confirmDelete} onClose={() => setConfirmDelete(false)} title={isCourse ? 'Ders silinsin mi?' : 'Görev silinsin mi?'}>
         <p className="text-sm text-ink-soft">
-          "{task.title}" ve bütün alt görevleri listelerden kaldırılacak.
+          "{task.title}" ve bütün {isCourse ? 'konuları' : 'alt görevleri'} listelerden kaldırılacak.
         </p>
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" onClick={() => setConfirmDelete(false)} className={BTN_SOFT}>
