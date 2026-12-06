@@ -1,0 +1,393 @@
+// Servis katmanı: arayüz (React bileşenleri) veritabanına YALNIZCA buradan erişir.
+// Kurallar burada tek yerde toplanır: 3 aktif görev kilidi, soft delete,
+// revision/updatedAt güncelleme, ana görev yüzdesinin otomatik hesaplanması.
+
+import { db, nowISO, withMeta } from './database.js'
+import {
+  calculateTaskProgress,
+  isValidWeight,
+  MIN_WEIGHT,
+  MAX_WEIGHT,
+} from '../utils/progressCalc.js'
+
+/* ---------- Sabitler ---------- */
+
+export const MAX_ACTIVE_TASKS = 3
+export const TITLE_MAX = 120
+export const CATEGORY_NAME_MAX = 40
+
+export const TASK_STATUS = Object.freeze({
+  ACTIVE: 'active',
+  BACKLOG: 'backlog',
+  ARCHIVED: 'archived',
+})
+const ALL_STATUSES = Object.values(TASK_STATUS)
+
+export const ERROR_CODES = Object.freeze({
+  ACTIVE_LIMIT: 'ACTIVE_LIMIT',
+  NOT_FOUND: 'NOT_FOUND',
+  INVALID_INPUT: 'INVALID_INPUT',
+  INVALID_STATE: 'INVALID_STATE',
+})
+
+// Arayüzün yakalayıp kullanıcıya gösterebileceği, Türkçe mesajlı hata türü.
+export class TaskServiceError extends Error {
+  constructor(code, message) {
+    super(message)
+    this.name = 'TaskServiceError'
+    this.code = code
+  }
+}
+
+const fail = (code, message) => new TaskServiceError(code, message)
+const HEX_COLOR = /^#[0-9a-f]{6}$/i
+
+/* ---------- İç yardımcılar ---------- */
+
+// Güncellenen kayıt için ortak alanlar: updatedAt yenilenir, revision 1 artar.
+function bump(record, changes) {
+  return {
+    ...changes,
+    updatedAt: nowISO(),
+    revision: (record.revision ?? 0) + 1,
+  }
+}
+
+function cleanText(value, max, emptyMessage, longMessage) {
+  const text = typeof value === 'string' ? value.trim() : ''
+  if (!text) throw fail(ERROR_CODES.INVALID_INPUT, emptyMessage)
+  if (text.length > max) throw fail(ERROR_CODES.INVALID_INPUT, longMessage)
+  return text
+}
+
+const cleanTitle = (value) =>
+  cleanText(
+    value,
+    TITLE_MAX,
+    'Başlık boş olamaz.',
+    `Başlık en fazla ${TITLE_MAX} karakter olabilir.`
+  )
+
+function parseWeight(value) {
+  if (!isValidWeight(value)) {
+    throw fail(
+      ERROR_CODES.INVALID_INPUT,
+      `Ağırlık ${MIN_WEIGHT} ile ${MAX_WEIGHT} arasında olmalı. 0 veya negatif değer girilemez.`
+    )
+  }
+  return Math.round(Number(value) * 100) / 100
+}
+
+function parseProgress(value) {
+  const n = Number(value)
+  if (value === '' || value === null || !Number.isFinite(n) || n < 0 || n > 100) {
+    throw fail(ERROR_CODES.INVALID_INPUT, 'İlerleme 0 ile 100 arasında olmalı.')
+  }
+  return Math.round(n)
+}
+
+async function getLiveTask(taskId) {
+  const task = await db.tasks.get(taskId)
+  if (!task || task.isDeleted) {
+    throw fail(ERROR_CODES.NOT_FOUND, 'Görev bulunamadı.')
+  }
+  return task
+}
+
+async function getLiveSubtask(subtaskId) {
+  const subtask = await db.subtasks.get(subtaskId)
+  if (!subtask || subtask.isDeleted) {
+    throw fail(ERROR_CODES.NOT_FOUND, 'Alt görev bulunamadı.')
+  }
+  return subtask
+}
+
+// Arşivdeki görev salt okunurdur: önce havuza alınmalı ya da aktifleştirilmeli.
+function assertEditable(task) {
+  if (task.status === TASK_STATUS.ARCHIVED) {
+    throw fail(
+      ERROR_CODES.INVALID_STATE,
+      'Arşivdeki görevin alt görevleri değiştirilemez. Önce görevi havuza al veya aktifleştir.'
+    )
+  }
+}
+
+// Aktif görev sayısı: status === 'active' VE isDeleted === false.
+// (isDeleted bir boolean olduğu için IndexedDB'de indekslenmez; JS tarafında süzüyoruz.)
+async function countActiveTasks(excludeTaskId = null) {
+  return db.tasks
+    .where('status')
+    .equals(TASK_STATUS.ACTIVE)
+    .filter((task) => !task.isDeleted && task.id !== excludeTaskId)
+    .count()
+}
+
+async function assertActiveSlotFree(excludeTaskId = null) {
+  const activeCount = await countActiveTasks(excludeTaskId)
+  if (activeCount >= MAX_ACTIVE_TASKS) {
+    throw fail(
+      ERROR_CODES.ACTIVE_LIMIT,
+      `${MAX_ACTIVE_TASKS} aktif görev slotunun hepsi dolu. Devam etmek için mevcut aktif görevlerden birini "Beklemeye Al" veya "Arşivle".`
+    )
+  }
+}
+
+// Alt görevlerden ana görevin yüzdesini yeniden hesaplar ve tek bir güncellemede
+// (tek revision artışıyla) yazar. `extra`, aynı güncellemeye eklenecek başka alanlardır.
+// `task` aynı transaction içinde okunmuş güncel kayıt olmalıdır.
+async function recalcTaskProgress(task, extra = {}) {
+  const subtasks = await db.subtasks
+    .where('taskId')
+    .equals(task.id)
+    .filter((s) => !s.isDeleted)
+    .toArray()
+
+  const useCustomWeights = extra.useCustomWeights ?? task.useCustomWeights
+  const progress = calculateTaskProgress(subtasks, useCustomWeights)
+
+  const changes = { ...extra }
+  if (progress !== task.progress) changes.progress = progress
+
+  if (Object.keys(changes).length > 0) {
+    await db.tasks.update(task.id, bump(task, changes))
+  }
+  return progress
+}
+
+/* ---------- OKUMA (useLiveQuery ile kullanılır) ---------- */
+
+export async function getCategories() {
+  const all = await db.categories.toArray()
+  return all
+    .filter((c) => !c.isDeleted)
+    .sort((a, b) => a.name.localeCompare(b.name, 'tr'))
+}
+
+export async function getActiveTaskCount() {
+  return countActiveTasks()
+}
+
+// Verilen statüdeki görevleri alt görevleriyle birlikte döndürür.
+export async function getTasksWithSubtasks(status) {
+  const tasks = await db.tasks
+    .where('status')
+    .equals(status)
+    .filter((t) => !t.isDeleted)
+    .toArray()
+
+  const ids = tasks.map((t) => t.id)
+  const subtasks = await db.subtasks
+    .where('taskId')
+    .anyOf(ids)
+    .filter((s) => !s.isDeleted)
+    .toArray()
+
+  const byTask = new Map()
+  for (const s of subtasks) {
+    if (!byTask.has(s.taskId)) byTask.set(s.taskId, [])
+    byTask.get(s.taskId).push(s)
+  }
+
+  const result = tasks.map((task) => ({
+    ...task,
+    subtasks: (byTask.get(task.id) ?? []).sort((a, b) => a.order - b.order),
+  }))
+
+  // Aktif: eskiden yeniye (slot sırası sabit kalsın). Diğerleri: yeniden eskiye.
+  if (status === TASK_STATUS.ACTIVE) {
+    result.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  } else if (status === TASK_STATUS.ARCHIVED) {
+    result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  } else {
+    result.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  }
+  return result
+}
+
+/* ---------- KATEGORİ ---------- */
+
+export async function createCategory({ name, color }) {
+  const cleanName = cleanText(
+    name,
+    CATEGORY_NAME_MAX,
+    'Kategori adı boş olamaz.',
+    `Kategori adı en fazla ${CATEGORY_NAME_MAX} karakter olabilir.`
+  )
+  if (typeof color !== 'string' || !HEX_COLOR.test(color)) {
+    throw fail(ERROR_CODES.INVALID_INPUT, 'Geçerli bir renk seç.')
+  }
+
+  return db.transaction('rw', db.categories, async () => {
+    const lower = cleanName.toLocaleLowerCase('tr')
+    const existing = await db.categories.toArray()
+    if (existing.some((c) => !c.isDeleted && c.name.toLocaleLowerCase('tr') === lower)) {
+      throw fail(ERROR_CODES.INVALID_INPUT, 'Bu isimde bir kategori zaten var.')
+    }
+
+    const category = withMeta({
+      name: cleanName,
+      color: color.toLowerCase(),
+      isSystem: false,
+    })
+    await db.categories.add(category)
+    return category
+  })
+}
+
+/* ---------- GÖREV ---------- */
+
+export async function createTask({
+  title,
+  categoryId,
+  status = TASK_STATUS.BACKLOG,
+  useCustomWeights = false,
+}) {
+  if (status !== TASK_STATUS.ACTIVE && status !== TASK_STATUS.BACKLOG) {
+    throw fail(ERROR_CODES.INVALID_INPUT, 'Yeni görev "aktif" veya "bekleme havuzu" olarak başlayabilir.')
+  }
+  const cleanedTitle = cleanTitle(title)
+
+  // Kontrol ve ekleme AYNI transaction'da: iki işlem aynı anda gelse bile
+  // sıraya girerler, 4. aktif görev araya kaçamaz.
+  return db.transaction('rw', db.tasks, db.categories, async () => {
+    const category = await db.categories.get(categoryId)
+    if (!category || category.isDeleted) {
+      throw fail(ERROR_CODES.INVALID_INPUT, 'Geçerli bir kategori seç.')
+    }
+    if (status === TASK_STATUS.ACTIVE) await assertActiveSlotFree()
+
+    const task = withMeta({
+      categoryId,
+      title: cleanedTitle,
+      type: 'standard',
+      status,
+      progress: 0,
+      useCustomWeights: useCustomWeights === true,
+      createdAt: nowISO(),
+      completedAt: null,
+    })
+    await db.tasks.add(task)
+    return task
+  })
+}
+
+export async function changeTaskStatus(taskId, newStatus) {
+  if (!ALL_STATUSES.includes(newStatus)) {
+    throw fail(ERROR_CODES.INVALID_INPUT, 'Geçersiz görev durumu.')
+  }
+
+  return db.transaction('rw', db.tasks, async () => {
+    const task = await getLiveTask(taskId)
+    if (task.status === newStatus) return task
+
+    // 3 slot doluysa otomatik bir şey yapılmaz; işlem durur ve hata fırlatılır.
+    if (newStatus === TASK_STATUS.ACTIVE) await assertActiveSlotFree(task.id)
+
+    // Arşivleme ≠ tamamlama: completedAt yalnızca görev gerçekten %100 iken yazılır.
+    // Arşivden çıkarken (havuza ya da aktife) sıfırlanır.
+    const completedAt =
+      newStatus === TASK_STATUS.ARCHIVED && task.progress >= 100 ? nowISO() : null
+
+    await db.tasks.update(task.id, bump(task, { status: newStatus, completedAt }))
+    return db.tasks.get(task.id)
+  })
+}
+
+export async function setTaskWeightMode(taskId, useCustomWeights) {
+  return db.transaction('rw', db.tasks, db.subtasks, async () => {
+    const task = await getLiveTask(taskId)
+    assertEditable(task)
+    await recalcTaskProgress(task, { useCustomWeights: useCustomWeights === true })
+  })
+}
+
+// Görev silinince bağlı tüm alt görevler de soft delete olur. Fiziksel silme yok.
+export async function softDeleteTask(taskId) {
+  return db.transaction('rw', db.tasks, db.subtasks, async () => {
+    const task = await getLiveTask(taskId)
+
+    const subtasks = await db.subtasks
+      .where('taskId')
+      .equals(task.id)
+      .filter((s) => !s.isDeleted)
+      .toArray()
+    for (const subtask of subtasks) {
+      await db.subtasks.update(subtask.id, bump(subtask, { isDeleted: true }))
+    }
+
+    await db.tasks.update(task.id, bump(task, { isDeleted: true }))
+  })
+}
+
+/* ---------- ALT GÖREV ---------- */
+
+export async function addSubtask(taskId, { title, weight = 1 }) {
+  const cleanedTitle = cleanTitle(title)
+  const cleanedWeight = parseWeight(weight)
+
+  return db.transaction('rw', db.tasks, db.subtasks, async () => {
+    const task = await getLiveTask(taskId)
+    assertEditable(task)
+
+    const siblings = await db.subtasks
+      .where('taskId')
+      .equals(task.id)
+      .filter((s) => !s.isDeleted)
+      .toArray()
+    const nextOrder = siblings.reduce((max, s) => Math.max(max, s.order), -1) + 1
+
+    const subtask = withMeta({
+      taskId: task.id,
+      title: cleanedTitle,
+      progress: 0,
+      weight: cleanedWeight,
+      order: nextOrder,
+    })
+    await db.subtasks.add(subtask)
+    await recalcTaskProgress(task)
+    return subtask
+  })
+}
+
+// Başlık ve/veya ağırlık günceller. Verilmeyen alan değişmez.
+export async function updateSubtask(subtaskId, { title, weight } = {}) {
+  const changes = {}
+  if (title !== undefined) changes.title = cleanTitle(title)
+  if (weight !== undefined) changes.weight = parseWeight(weight)
+  if (Object.keys(changes).length === 0) return
+
+  return db.transaction('rw', db.tasks, db.subtasks, async () => {
+    const subtask = await getLiveSubtask(subtaskId)
+    const task = await getLiveTask(subtask.taskId)
+    assertEditable(task)
+
+    await db.subtasks.update(subtask.id, bump(subtask, changes))
+    await recalcTaskProgress(task)
+  })
+}
+
+export async function setSubtaskProgress(subtaskId, progress) {
+  const value = parseProgress(progress)
+
+  return db.transaction('rw', db.tasks, db.subtasks, async () => {
+    const subtask = await getLiveSubtask(subtaskId)
+    const task = await getLiveTask(subtask.taskId)
+    assertEditable(task)
+
+    if (subtask.progress !== value) {
+      await db.subtasks.update(subtask.id, bump(subtask, { progress: value }))
+    }
+    await recalcTaskProgress(task)
+  })
+}
+
+export async function softDeleteSubtask(subtaskId) {
+  return db.transaction('rw', db.tasks, db.subtasks, async () => {
+    const subtask = await getLiveSubtask(subtaskId)
+    const task = await getLiveTask(subtask.taskId)
+    assertEditable(task)
+
+    await db.subtasks.update(subtask.id, bump(subtask, { isDeleted: true }))
+    await recalcTaskProgress(task)
+  })
+}

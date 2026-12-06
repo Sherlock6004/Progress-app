@@ -17,9 +17,10 @@ export default function App() {
   const [current, setCurrent] = useState('dashboard')
   const { Page } = NAV_ITEMS.find((i) => i.key === current)
 
+  // onNavigate: sayfaların başka sekmeye yönlendirme yapabilmesi için (ör. Backlog -> Ana Panel).
   return (
     <AppShell items={NAV_ITEMS} current={current} onNavigate={setCurrent}>
-      <Page />
+      <Page onNavigate={setCurrent} />
     </AppShell>
   )
 }
