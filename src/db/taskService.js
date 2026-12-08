@@ -3,6 +3,7 @@
 // revision/updatedAt güncelleme, ana görev yüzdesinin otomatik hesaplanması.
 
 import { db, newId, nowISO, SYSTEM_CATEGORY_KEYS, withMeta } from './database.js'
+import { localDateKey } from '../utils/dateUtils.js'
 import {
   calculateTaskProgress,
   isValidWeight,
@@ -211,7 +212,37 @@ async function recalcTaskProgress(task, extra = {}) {
   if (Object.keys(changes).length > 0) {
     await db.tasks.update(task.id, bump(task, changes))
   }
-  return progress
+  return { progress, changed: progress !== task.progress }
+}
+
+// Günlük aktivite sayacı: bugünün (yerel gün) satırına +1 ekler, satır yoksa oluşturur.
+// Yalnızca anlamlı eylemlerde çağrılır (görev oluşturma, alt görev ekleme, gerçekten
+// değişen ilerleme güncellemesi, tamamlama). Çağıran işlemle AYNI transaction içinde
+// çalışmalıdır: işlem geri alınırsa sayaç da geri alınır, böylece mükerrer/hayalet kayıt oluşmaz.
+async function recordActivity() {
+  const date = localDateKey(new Date())
+  const existing = await db.activityLogs.get(date)
+  if (existing) {
+    await db.activityLogs.update(date, {
+      actionCount: existing.actionCount + 1,
+      updatedAt: nowISO(),
+    })
+  } else {
+    await db.activityLogs.add({ date, actionCount: 1, updatedAt: nowISO() })
+  }
+}
+
+// Yüzdeyi yeniden hesaplar ve ana görevin yüzdesi GERÇEKTEN değiştiyse aynı transaction
+// içinde TEK bir aktivite sayar (progressLogs satırı ile aktivite sayacı birlikte yazılır
+// ya da birlikte geri alınır). Yüzde değişmediyse aktivite yazılmaz.
+//
+// Yalnızca kendi başına aktivite saymayan işlemler bunu kullanır: updateSubtask,
+// softDeleteSubtask, setTaskWeightMode. addSubtask ve setSubtaskProgress eylemlerini
+// zaten kendileri saydığı için recalcTaskProgress'i doğrudan çağırır; böylece aynı kullanıcı
+// işlemi iki kez sayılmaz.
+async function recalcAndCountProgressChange(task, extra = {}) {
+  const { changed } = await recalcTaskProgress(task, extra)
+  if (changed) await recordActivity()
 }
 
 /* ---------- OKUMA (useLiveQuery ile kullanılır) ---------- */
@@ -322,7 +353,7 @@ export async function createTask({
 
   // Kontrol ve ekleme AYNI transaction'da: iki işlem aynı anda gelse bile
   // sıraya girerler, 4. aktif görev araya kaçamaz.
-  return db.transaction('rw', db.tasks, db.categories, async () => {
+  return db.transaction('rw', db.tasks, db.categories, db.activityLogs, async () => {
     let finalCategoryId = categoryId
 
     if (type === TASK_TYPE.COURSE) {
@@ -354,6 +385,7 @@ export async function createTask({
       completedAt: null,
     })
     await db.tasks.add(task)
+    await recordActivity()
     return task
   })
 }
@@ -363,7 +395,7 @@ export async function changeTaskStatus(taskId, newStatus) {
     throw fail(ERROR_CODES.INVALID_INPUT, 'Geçersiz görev durumu.')
   }
 
-  return db.transaction('rw', db.tasks, async () => {
+  return db.transaction('rw', db.tasks, db.activityLogs, async () => {
     const task = await getLiveTask(taskId)
     if (task.status === newStatus) return task
 
@@ -376,21 +408,24 @@ export async function changeTaskStatus(taskId, newStatus) {
       newStatus === TASK_STATUS.ARCHIVED && task.progress >= 100 ? nowISO() : null
 
     await db.tasks.update(task.id, bump(task, { status: newStatus, completedAt }))
+    // Yalnızca gerçek TAMAMLAMA aktivite sayılır; havuza alma/aktifleştirme/tamamlanmadan
+    // arşivleme düzenleme işidir, üretkenlik sayılmaz.
+    if (completedAt) await recordActivity()
     return db.tasks.get(task.id)
   })
 }
 
 export async function setTaskWeightMode(taskId, useCustomWeights) {
-  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, async () => {
+  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, db.activityLogs, async () => {
     const task = await getLiveTask(taskId)
     assertEditable(task)
-    await recalcTaskProgress(task, { useCustomWeights: useCustomWeights === true })
+    await recalcAndCountProgressChange(task, { useCustomWeights: useCustomWeights === true })
   })
 }
 
 // Görev silinince bağlı tüm alt görevler de soft delete olur. Fiziksel silme yok.
 export async function softDeleteTask(taskId) {
-  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, async () => {
+  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, db.activityLogs, async () => {
     const task = await getLiveTask(taskId)
 
     const subtasks = await db.subtasks
@@ -412,7 +447,7 @@ export async function addSubtask(taskId, { title, weight = 1 }) {
   const cleanedTitle = cleanTitle(title)
   const cleanedWeight = parseWeight(weight)
 
-  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, async () => {
+  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, db.activityLogs, async () => {
     const task = await getLiveTask(taskId)
     assertEditable(task)
 
@@ -432,6 +467,7 @@ export async function addSubtask(taskId, { title, weight = 1 }) {
     })
     await db.subtasks.add(subtask)
     await recalcTaskProgress(task)
+    await recordActivity()
     return subtask
   })
 }
@@ -443,38 +479,41 @@ export async function updateSubtask(subtaskId, { title, weight } = {}) {
   if (weight !== undefined) changes.weight = parseWeight(weight)
   if (Object.keys(changes).length === 0) return
 
-  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, async () => {
+  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, db.activityLogs, async () => {
     const subtask = await getLiveSubtask(subtaskId)
     const task = await getLiveTask(subtask.taskId)
     assertEditable(task)
 
     await db.subtasks.update(subtask.id, bump(subtask, changes))
-    await recalcTaskProgress(task)
+    // Başlık değişirse ya da eşit modda ağırlık değişirse yüzde değişmez -> aktivite yok.
+    await recalcAndCountProgressChange(task)
   })
 }
 
 export async function setSubtaskProgress(subtaskId, progress) {
   const value = parseProgress(progress)
 
-  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, async () => {
+  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, db.activityLogs, async () => {
     const subtask = await getLiveSubtask(subtaskId)
     const task = await getLiveTask(subtask.taskId)
     assertEditable(task)
 
     if (subtask.progress !== value) {
       await db.subtasks.update(subtask.id, bump(subtask, { progress: value }))
+      // Değer gerçekten değiştiyse sayılır; aynı değeri tekrar göndermek aktivite üretmez.
+      await recordActivity()
     }
     await recalcTaskProgress(task)
   })
 }
 
 export async function softDeleteSubtask(subtaskId) {
-  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, async () => {
+  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, db.activityLogs, async () => {
     const subtask = await getLiveSubtask(subtaskId)
     const task = await getLiveTask(subtask.taskId)
     assertEditable(task)
 
     await db.subtasks.update(subtask.id, bump(subtask, { isDeleted: true }))
-    await recalcTaskProgress(task)
+    await recalcAndCountProgressChange(task)
   })
 }
