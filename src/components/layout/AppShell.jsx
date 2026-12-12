@@ -1,7 +1,10 @@
+import { useState } from 'react'
 import DesktopSidebar from './DesktopSidebar.jsx'
 import MobileBottomNav from './MobileBottomNav.jsx'
+import BackupModal from '../backup/BackupModal.jsx'
 
 export default function AppShell({ items, current, onNavigate, children }) {
+  const [backupOpen, setBackupOpen] = useState(false)
   const currentItem = items.find((i) => i.key === current)
 
   return (
@@ -19,12 +22,10 @@ export default function AppShell({ items, current, onNavigate, children }) {
             </h2>
           </div>
 
-          {/* Faz 5'te yedekleme işlevine bağlanacak. */}
           <button
             type="button"
-            disabled
-            title="Faz 5'te aktif olacak"
-            className="rounded-lg border border-leaf-200 bg-white px-3 py-1.5 text-sm text-ink-soft opacity-60"
+            onClick={() => setBackupOpen(true)}
+            className="rounded-lg border border-leaf-200 bg-white px-3 py-1.5 text-sm font-medium text-forest-900 transition-colors hover:bg-leaf-100"
           >
             Yedekle
           </button>
@@ -34,6 +35,8 @@ export default function AppShell({ items, current, onNavigate, children }) {
       </div>
 
       <MobileBottomNav items={items} current={current} onNavigate={onNavigate} />
+
+      <BackupModal open={backupOpen} onClose={() => setBackupOpen(false)} />
     </div>
   )
 }
