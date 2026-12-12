@@ -5,6 +5,15 @@
 import { db } from '../db/database.js'
 import { validateBackupPayload, summarizeDataset, isValidatedBackupData } from '../utils/backupValidator.js'
 
+/**
+ * Test amaçlı: varsayılan üretim DB'sini kullanır, test DB'si verilirse onu kullanır.
+ * @param {Dexie} targetDb - Hedef veritabanı (varsayılan: üretim db)
+ * @returns {Dexie}
+ */
+function resolveDb(targetDb) {
+  return targetDb ?? db
+}
+
 /* ---------- Sabitler ---------- */
 
 export const MAX_BACKUP_BYTES = 10 * 1024 * 1024 // 10 MB
@@ -45,14 +54,16 @@ export function setLastBackupAt(isoString) {
 /* ---------- Dışa Aktarma ---------- */
 
 // Beş tabloyu tek bir salt-okunur transaction içinde okur, metadata + data zarfı döndürür.
-export async function exportBackupPayload() {
-  return db.transaction('r', db.categories, db.tasks, db.subtasks, db.progressLogs, db.activityLogs, async () => {
+// targetDb: test için izole DB verilebilir (varsayılan: üretim db)
+export async function exportBackupPayload(targetDb = null) {
+  const database = resolveDb(targetDb)
+  return database.transaction('r', database.categories, database.tasks, database.subtasks, database.progressLogs, database.activityLogs, async () => {
     const [categories, tasks, subtasks, progressLogs, activityLogs] = await Promise.all([
-      db.categories.toArray(),
-      db.tasks.toArray(),
-      db.subtasks.toArray(),
-      db.progressLogs.toArray(),
-      db.activityLogs.toArray(),
+      database.categories.toArray(),
+      database.tasks.toArray(),
+      database.subtasks.toArray(),
+      database.progressLogs.toArray(),
+      database.activityLogs.toArray(),
     ])
 
     const meta = {
@@ -102,14 +113,16 @@ export function downloadJsonFile(payload, filenamePrefix = 'progress-backup') {
 /* ---------- Mevcut Veritabanı Özeti ---------- */
 
 // Canlı veritabanındaki verileri özetler (karşılaştırma ekranı için).
-export async function getCurrentDatabaseSummary() {
-  return db.transaction('r', db.categories, db.tasks, db.subtasks, db.progressLogs, db.activityLogs, async () => {
+// targetDb: test için izole DB verilebilir (varsayılan: üretim db)
+export async function getCurrentDatabaseSummary(targetDb = null) {
+  const database = resolveDb(targetDb)
+  return database.transaction('r', database.categories, database.tasks, database.subtasks, database.progressLogs, database.activityLogs, async () => {
     const [categories, tasks, subtasks, progressLogs, activityLogs] = await Promise.all([
-      db.categories.toArray(),
-      db.tasks.toArray(),
-      db.subtasks.toArray(),
-      db.progressLogs.toArray(),
-      db.activityLogs.toArray(),
+      database.categories.toArray(),
+      database.tasks.toArray(),
+      database.subtasks.toArray(),
+      database.progressLogs.toArray(),
+      database.activityLogs.toArray(),
     ])
 
     return summarizeDataset({ categories, tasks, subtasks, progressLogs, activityLogs })
@@ -165,7 +178,8 @@ function readFileAsText(file) {
 
 // Sadece doğrulanmış veriyi kabul eder. Beş tabloyu tek bir rw transaction içinde değiştirir.
 // Strateji: Full Replacement — önce clear(), sonra bulkAdd(). Hata olursa rollback (Dexie otomatik).
-export async function restoreBackupPayload(validatedData) {
+// targetDb: test için izole DB verilebilir (varsayılan: üretim db)
+export async function restoreBackupPayload(validatedData, targetDb = null) {
   // Doğrulama Mührü Kontrolü: validateBackupPayload tarafından mühürlenmiş veri olmalı
   if (!isValidatedBackupData(validatedData)) {
     throw new Error('Geçersiz veri: validateBackupPayload tarafından doğrulanıp mühürlenmiş veri bekleniyor. Ham veya değiştirilmiş veri reddedilir.')
@@ -178,24 +192,25 @@ export async function restoreBackupPayload(validatedData) {
     throw new Error('Geçersiz veri yapısı: beş tablo dizi olmalı.')
   }
 
-  return db.transaction('rw', db.categories, db.tasks, db.subtasks, db.progressLogs, db.activityLogs, async () => {
+  const database = resolveDb(targetDb)
+  return database.transaction('rw', database.categories, database.tasks, database.subtasks, database.progressLogs, database.activityLogs, async () => {
     // 1. Mevcut verileri temizle
     await Promise.all([
-      db.categories.clear(),
-      db.tasks.clear(),
-      db.subtasks.clear(),
-      db.progressLogs.clear(),
-      db.activityLogs.clear(),
+      database.categories.clear(),
+      database.tasks.clear(),
+      database.subtasks.clear(),
+      database.progressLogs.clear(),
+      database.activityLogs.clear(),
     ])
 
     // 2. Doğrulanmış kayıtları ekle - SIRALI (FK bağımlılıkları için)
     // categories → tasks → subtasks → progressLogs → activityLogs
     // Beş tablo tek bir Dexie rw transaction içinde kalır. Rollback özelliği korunur.
-    await db.categories.bulkAdd(validatedData.categories)
-    await db.tasks.bulkAdd(validatedData.tasks)
-    await db.subtasks.bulkAdd(validatedData.subtasks)
-    await db.progressLogs.bulkAdd(validatedData.progressLogs)
-    await db.activityLogs.bulkAdd(validatedData.activityLogs)
+    await database.categories.bulkAdd(validatedData.categories)
+    await database.tasks.bulkAdd(validatedData.tasks)
+    await database.subtasks.bulkAdd(validatedData.subtasks)
+    await database.progressLogs.bulkAdd(validatedData.progressLogs)
+    await database.activityLogs.bulkAdd(validatedData.activityLogs)
   })
 }
 

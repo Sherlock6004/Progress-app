@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Faz 5A Round-trip Testleri</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; }
+    h1 { color: #1f2937; border-bottom: 2px solid #3b82f6; padding-bottom: 0.5rem; }
+    .controls { margin: 1rem 0; padding: 1rem; background: #f3f4f6; border-radius: 8px; }
+    button { padding: 0.75rem 1.5rem; font-size: 1rem; background: #3b82f6; color: white; border: none; border-radius: 6px; cursor: pointer; }
+    button:disabled { background: #9ca3af; cursor: not-allowed; }
+    button:hover:not(:disabled) { background: #2563eb; }
+    #output { background: #111827; color: #e5e7eb; padding: 1rem; border-radius: 8px; font-family: monospace; font-size: 0.875rem; max-height: 60vh; overflow: auto; white-space: pre-wrap; }
+    .pass { color: #4ade80; }
+    .fail { color: #f87171; }
+    .summary { margin-top: 1rem; padding: 1rem; border-radius: 8px; font-weight: bold; }
+    .summary.pass { background: #dcfce7; color: #166534; }
+    .summary.fail { background: #fee2e2; color: #991b1b; }
+  </style>
+</head>
+<body>
+  <h1>🧪 Faz 5A Round-trip Testleri</h1>
+  <div class="controls">
+    <button id="runBtn">Testleri Başlat</button>
+    <span id="status" style="margin-left: 1rem; color: #6b7280;">Hazır</span>
+  </div>
+  <div id="output">Test çıktısı buraya gelecek...</div>
+  <div id="summary"></div>
+
+  <script type="module">
+    import { runAllTests } from './src/utils/phase5aTestRunner.js'
+
+    const output = document.getElementById('output')
+    const status = document.getElementById('status')
+    const runBtn = document.getElementById('runBtn')
+    const summary = document.getElementById('summary')
+
+    function log(msg, className = '') {
+      const line = document.createElement('div')
+      line.textContent = msg
+      if (className) line.className = className
+      output.appendChild(line)
+      output.scrollTop = output.scrollHeight
+    }
+
+    async function runTests() {
+      runBtn.disabled = true
+      status.textContent = 'Çalışıyor...'
+      output.textContent = ''
+      summary.textContent = ''
+      summary.className = 'summary'
+
+      // console.log'ü yakala
+      const originalLog = console.log
+      const originalError = console.error
+      console.log = (...args) => log(args.join(' '))
+      console.error = (...args) => log('ERROR: ' + args.join(' '), 'fail')
+
+      try {
+        const result = await runAllTests()
+        const passed = result.passed
+        const failed = result.failed
+        const total = result.total
+
+        summary.className = 'summary ' + (failed === 0 ? 'pass' : 'fail')
+        summary.textContent = `Sonuç: ${total} test | ✅ ${passed} PASS | ❌ ${failed} FAIL`
+
+        status.textContent = failed === 0 ? '✅ Tamamlandı' : '❌ Bazı testler başarısız'
+      } catch (e) {
+        log('KRİTİK HATA: ' + e.message, 'fail')
+        console.error(e)
+        summary.className = 'summary fail'
+        summary.textContent = 'Kritik hata oluştu'
+        status.textContent = 'Hata'
+      } finally {
+        console.log = originalLog
+        console.error = originalError
+        runBtn.disabled = false
+      }
+    }
+
+    // Sayfa yüklendiğinde otomatik başlatma (isteğe bağlı)
+    // runTests()
+
+    // Buton event listener (module scope içinde çalışır)
+    runBtn.addEventListener('click', runTests)
+  </script>
+</body>
+</html>
