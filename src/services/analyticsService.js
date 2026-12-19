@@ -13,6 +13,8 @@
 //  - Hiçbir hesap NaN/Infinity üretmez; veri yoksa null ya da 0 döner.
 
 import { db } from '../db/database.js'
+import { GOAL_STATUS, computeGoalProgress } from '../db/goalService.js'
+import { HABIT_LOG_STATUS, computeHabitStats } from '../db/habitService.js'
 import { normalizeProgress } from '../utils/progressCalc.js'
 import {
   addDays,
@@ -236,5 +238,87 @@ export async function getAnalyticsOverview(rangeDays = 7, now = new Date()) {
     hasProgressChange: series.some((d) => d.movements > 0),
     categories: computeCategoryBreakdown(liveTasks, categories),
     feed: buildFeed(feedLogs, tasksById, categoriesById),
+  }
+}
+
+/**
+ * PROGRESS 2.0 ek analitik verisi: alışkanlık tutarlılığı, hedef ilerleme özeti
+ * ve son N günün Günlük Yaşam (öncelik + alışkanlık) serisi.
+ */
+export async function getLifeAnalyticsOverview(rangeDays = 7, now = new Date()) {
+  const days = RANGE_OPTIONS.includes(rangeDays) ? rangeDays : RANGE_OPTIONS[0]
+  const refDate = localDateKey(now)
+  const keys = lastNDaysKeys(days, now)
+  const startKey = keys[0]
+
+  const [goals, milestones, projects, tasks, habits, habitLogs, dailyPlans] = await Promise.all([
+    db.goals.toArray(),
+    db.milestones.toArray(),
+    db.projects.toArray(),
+    db.tasks.toArray(),
+    db.habits.toArray(),
+    db.habitLogs.toArray(),
+    db.dailyPlans.where('date').between(startKey, refDate, true, true).toArray(),
+  ])
+
+  const liveTasks = tasks.filter((t) => !t.isDeleted)
+  const logsByHabit = new Map()
+  for (const log of habitLogs) {
+    if (!logsByHabit.has(log.habitId)) logsByHabit.set(log.habitId, [])
+    logsByHabit.get(log.habitId).push(log)
+  }
+
+  const activeHabits = habits.filter((h) => !h.archived)
+  const habitConsistency = activeHabits.map((h) => {
+    const stats = computeHabitStats(h, logsByHabit.get(h.id) ?? [], refDate)
+    return {
+      id: h.id,
+      title: h.title,
+      rate30d: stats.rate30d ?? 0,
+      currentStreak: stats.currentStreak,
+      bestStreak: stats.bestStreak,
+      unit: stats.unit,
+    }
+  })
+
+  const goalProgress = goals
+    .filter((g) => g.status === GOAL_STATUS.ACTIVE || g.status === GOAL_STATUS.PAUSED)
+    .map((g) => {
+      const progress = computeGoalProgress(g, { milestones, projects, tasks: liveTasks })
+      return {
+        id: g.id,
+        title: g.title,
+        horizon: g.horizon,
+        status: g.status,
+        progress: progress ?? 0,
+        hasMetrics: progress !== null,
+      }
+    })
+
+  const planByDate = new Map(dailyPlans.map((p) => [p.date, p]))
+  const habitDoneByDate = new Map()
+  for (const log of habitLogs) {
+    if (log.date >= startKey && log.date <= refDate && log.status === HABIT_LOG_STATUS.COMPLETED) {
+      habitDoneByDate.set(log.date, (habitDoneByDate.get(log.date) ?? 0) + 1)
+    }
+  }
+
+  const dailyLifeSeries = keys.map((key) => {
+    const plan = planByDate.get(key)
+    const prioritiesDone = (plan?.priorities ?? []).filter((p) => p.completed).length
+    const habitsDone = habitDoneByDate.get(key) ?? 0
+    return {
+      date: key,
+      label: formatDayLabel(key),
+      prioritiesDone,
+      habitsDone,
+    }
+  })
+
+  return {
+    habitConsistency,
+    goalProgress,
+    dailyLifeSeries,
+    hasDailyLifeData: dailyLifeSeries.some((d) => d.prioritiesDone > 0 || d.habitsDone > 0),
   }
 }

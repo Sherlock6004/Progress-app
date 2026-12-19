@@ -101,6 +101,28 @@ db.version(2)
       })
   )
 
+// Sürüm 3: yalnızca eklemeli "takingActions" tablosu eklendi (Harekete Geçme kayıtları).
+// Mevcut 5 tablo aynen sürüm 2'den devam eder; hiçbir kullanıcı verisi değişmez veya silinmez.
+db.version(3).stores({
+  takingActions: 'id, actionDate, categoryId, createdAt, updatedAt, revision, isDeleted',
+})
+
+// Sürüm 4 (PROGRESS 2.0): tamamen eklemeli kişisel yaşam yönetimi tabloları.
+// Mevcut 6 tablodaki kullanıcı verileri korunur; tasks ve takingActions tablolarına
+// yalnızca isteğe bağlı (nullable) hedef/proje bağlantı indeksleri eklenir.
+db.version(4).stores({
+  tasks:
+    'id, categoryId, goalId, projectId, title, type, status, progress, useCustomWeights, createdAt, updatedAt, revision, completedAt, isDeleted',
+  takingActions: 'id, actionDate, categoryId, goalId, createdAt, updatedAt, revision, isDeleted',
+  goals: 'id, status, horizon, category, parentGoalId, targetDate',
+  milestones: 'id, goalId, status, targetDate, [goalId+order]',
+  projects: 'id, goalId, milestoneId, status, targetDate',
+  habits: 'id, category, goalId, archived',
+  habitLogs: 'id, habitId, date, &[habitId+date]',
+  dailyPlans: 'date, updatedAt',
+  notes: 'id, category, *tags, pinned, archived, linkedGoalId, linkedProjectId, linkedTaskId, dailyDate, updatedAt',
+})
+
 /* ---------- Varsayılan kategoriler ---------- */
 
 // "populate" olayı Dexie'de veritabanı İLK KEZ oluşturulurken tam bir kez çalışır.

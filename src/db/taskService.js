@@ -336,13 +336,18 @@ export async function createCategory({ name, color }) {
 
 /* ---------- GÖREV ---------- */
 
-export async function createTask({
-  title,
-  categoryId,
-  status = TASK_STATUS.BACKLOG,
-  useCustomWeights = false,
-  type = TASK_TYPE.STANDARD,
-}) {
+export async function createTask(
+  {
+    title,
+    categoryId,
+    status = TASK_STATUS.BACKLOG,
+    useCustomWeights = false,
+    type = TASK_TYPE.STANDARD,
+    goalId = null,
+    projectId = null,
+  },
+  targetDb = null
+) {
   if (!ALL_TYPES.includes(type)) {
     throw fail(ERROR_CODES.INVALID_INPUT, 'Geçersiz görev türü.')
   }
@@ -350,43 +355,110 @@ export async function createTask({
     throw fail(ERROR_CODES.INVALID_INPUT, 'Yeni görev "aktif" veya "bekleme havuzu" olarak başlayabilir.')
   }
   const cleanedTitle = cleanTitle(title)
+  const database = targetDb ?? db
 
   // Kontrol ve ekleme AYNI transaction'da: iki işlem aynı anda gelse bile
   // sıraya girerler, 4. aktif görev araya kaçamaz.
-  return db.transaction('rw', db.tasks, db.categories, db.activityLogs, async () => {
-    let finalCategoryId = categoryId
+  return database.transaction(
+    'rw',
+    [database.tasks, database.categories, database.activityLogs, database.goals, database.projects],
+    async () => {
+      let finalCategoryId = categoryId
 
-    if (type === TASK_TYPE.COURSE) {
-      // Dersler her zaman Üniversite sistem kategorisine bağlanır. categoryId verilmezse
-      // otomatik bulunur; başka bir kategori verilirse reddedilir. Kategori yoksa
-      // (silinmiş/bozuk veri) fallback yapılmaz, açık bir hata fırlar.
-      const university = findUniversityCategory(await db.categories.toArray())
-      if (categoryId && categoryId !== university.id) {
-        throw fail(ERROR_CODES.INVALID_INPUT, 'Dersler "Üniversite" kategorisinde oluşturulmalı.')
+      if (type === TASK_TYPE.COURSE) {
+        // Dersler her zaman Üniversite sistem kategorisine bağlanır. categoryId verilmezse
+        // otomatik bulunur; başka bir kategori verilirse reddedilir. Kategori yoksa
+        // (silinmiş/bozuk veri) fallback yapılmaz, açık bir hata fırlar.
+        const university = findUniversityCategory(await database.categories.toArray())
+        if (categoryId && categoryId !== university.id) {
+          throw fail(ERROR_CODES.INVALID_INPUT, 'Dersler "Üniversite" kategorisinde oluşturulmalı.')
+        }
+        finalCategoryId = university.id
+      } else {
+        const category = await database.categories.get(categoryId)
+        if (!category || category.isDeleted) {
+          throw fail(ERROR_CODES.INVALID_INPUT, 'Geçerli bir kategori seç.')
+        }
       }
-      finalCategoryId = university.id
-    } else {
-      const category = await db.categories.get(categoryId)
-      if (!category || category.isDeleted) {
-        throw fail(ERROR_CODES.INVALID_INPUT, 'Geçerli bir kategori seç.')
+
+      let finalGoalId = goalId || null
+      const finalProjectId = projectId || null
+      if (finalProjectId) {
+        const proj = await database.projects.get(finalProjectId)
+        if (!proj) throw fail(ERROR_CODES.INVALID_INPUT, 'Seçilen proje bulunamadı.')
+        if (!finalGoalId && proj.goalId) finalGoalId = proj.goalId
       }
+      if (finalGoalId) {
+        const goal = await database.goals.get(finalGoalId)
+        if (!goal) throw fail(ERROR_CODES.INVALID_INPUT, 'Seçilen hedef bulunamadı.')
+      }
+
+      if (status === TASK_STATUS.ACTIVE) {
+        const activeCount = await database.tasks
+          .where('status')
+          .equals(TASK_STATUS.ACTIVE)
+          .filter((t) => !t.isDeleted)
+          .count()
+        if (activeCount >= MAX_ACTIVE_TASKS) {
+          throw fail(
+            ERROR_CODES.ACTIVE_LIMIT,
+            `${MAX_ACTIVE_TASKS} aktif görev slotunun hepsi dolu. Devam etmek için mevcut aktif görevlerden birini "Beklemeye Al" veya "Arşivle".`
+          )
+        }
+      }
+
+      const task = withMeta({
+        categoryId: finalCategoryId,
+        goalId: finalGoalId,
+        projectId: finalProjectId,
+        title: cleanedTitle,
+        type,
+        status,
+        progress: 0,
+        useCustomWeights: useCustomWeights === true,
+        createdAt: nowISO(),
+        completedAt: null,
+      })
+      await database.tasks.add(task)
+      const date = localDateKey(new Date())
+      const existingAct = await database.activityLogs.get(date)
+      if (existingAct) {
+        await database.activityLogs.update(date, {
+          actionCount: existingAct.actionCount + 1,
+          updatedAt: nowISO(),
+        })
+      } else {
+        await database.activityLogs.add({ date, actionCount: 1, updatedAt: nowISO() })
+      }
+      return task
+    }
+  )
+}
+
+export async function updateTaskLinks(taskId, { goalId, projectId } = {}, targetDb = null) {
+  const database = targetDb ?? db
+  return database.transaction('rw', [database.tasks, database.goals, database.projects], async () => {
+    const task = await database.tasks.get(taskId)
+    if (!task || task.isDeleted) throw fail(ERROR_CODES.NOT_FOUND, 'Görev bulunamadı.')
+
+    let nextGoalId = goalId !== undefined ? goalId || null : task.goalId ?? null
+    const nextProjectId = projectId !== undefined ? projectId || null : task.projectId ?? null
+
+    if (nextProjectId) {
+      const proj = await database.projects.get(nextProjectId)
+      if (!proj) throw fail(ERROR_CODES.INVALID_INPUT, 'Seçilen proje bulunamadı.')
+      if (goalId === undefined && !nextGoalId && proj.goalId) nextGoalId = proj.goalId
+    }
+    if (nextGoalId) {
+      const goal = await database.goals.get(nextGoalId)
+      if (!goal) throw fail(ERROR_CODES.INVALID_INPUT, 'Seçilen hedef bulunamadı.')
     }
 
-    if (status === TASK_STATUS.ACTIVE) await assertActiveSlotFree()
-
-    const task = withMeta({
-      categoryId: finalCategoryId,
-      title: cleanedTitle,
-      type,
-      status,
-      progress: 0,
-      useCustomWeights: useCustomWeights === true,
-      createdAt: nowISO(),
-      completedAt: null,
-    })
-    await db.tasks.add(task)
-    await recordActivity()
-    return task
+    await database.tasks.update(
+      task.id,
+      bump(task, { goalId: nextGoalId, projectId: nextProjectId })
+    )
+    return database.tasks.get(task.id)
   })
 }
 
@@ -423,22 +495,58 @@ export async function setTaskWeightMode(taskId, useCustomWeights) {
   })
 }
 
-// Görev silinince bağlı tüm alt görevler de soft delete olur. Fiziksel silme yok.
-export async function softDeleteTask(taskId) {
-  return db.transaction('rw', db.tasks, db.subtasks, db.progressLogs, db.activityLogs, async () => {
-    const task = await getLiveTask(taskId)
+// Görev silinince bağlı tüm alt görevler soft delete olur; bağlı notların linkedTaskId
+// alanı ve günlük önceliklerdeki taskId referansları güvenle temizlenir (öncelik metni korunur).
+export async function softDeleteTask(taskId, targetDb = null) {
+  const database = targetDb ?? db
+  return database.transaction(
+    'rw',
+    [
+      database.tasks,
+      database.subtasks,
+      database.progressLogs,
+      database.activityLogs,
+      database.notes,
+      database.dailyPlans,
+    ],
+    async () => {
+      const task = await database.tasks.get(taskId)
+      if (!task || task.isDeleted) {
+        throw fail(ERROR_CODES.NOT_FOUND, 'Görev bulunamadı.')
+      }
 
-    const subtasks = await db.subtasks
-      .where('taskId')
-      .equals(task.id)
-      .filter((s) => !s.isDeleted)
-      .toArray()
-    for (const subtask of subtasks) {
-      await db.subtasks.update(subtask.id, bump(subtask, { isDeleted: true }))
+      const subtasks = await database.subtasks
+        .where('taskId')
+        .equals(task.id)
+        .filter((s) => !s.isDeleted)
+        .toArray()
+      for (const subtask of subtasks) {
+        await database.subtasks.update(subtask.id, bump(subtask, { isDeleted: true }))
+      }
+
+      const now = nowISO()
+      const linkedNotes = await database.notes.where('linkedTaskId').equals(task.id).toArray()
+      for (const note of linkedNotes) {
+        await database.notes.update(note.id, { linkedTaskId: null, updatedAt: now })
+      }
+
+      const plans = await database.dailyPlans.toArray()
+      for (const plan of plans) {
+        if (!Array.isArray(plan.priorities)) continue
+        const hasRef = plan.priorities.some((p) => p.taskId === task.id)
+        if (hasRef) {
+          await database.dailyPlans.update(plan.date, {
+            priorities: plan.priorities.map((p) =>
+              p.taskId === task.id ? { ...p, taskId: null } : p
+            ),
+            updatedAt: now,
+          })
+        }
+      }
+
+      await database.tasks.update(task.id, bump(task, { isDeleted: true }))
     }
-
-    await db.tasks.update(task.id, bump(task, { isDeleted: true }))
-  })
+  )
 }
 
 /* ---------- ALT GÖREV ---------- */

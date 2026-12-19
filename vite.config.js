@@ -4,6 +4,11 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 export default defineConfig({
+  clearScreen: false,
+  server: {
+    port: 5173,
+    strictPort: false,
+  },
   plugins: [
     react(),
     tailwindcss(),
@@ -11,9 +16,9 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       manifest: {
-        name: 'Progress — Kişisel Gelişim Takip Sistemi',
+        name: 'PROGRESS — Kişisel Yaşam Yönetim Sistemi',
         short_name: 'Progress',
-        description: 'Hedeflerini ve kişisel gelişimini takip et.',
+        description: 'Günlük yaşam, hedefler, görevler, alışkanlıklar ve notlar için yerel kişisel yönetim sistemi.',
         lang: 'tr',
         display: 'standalone',
         start_url: '/',

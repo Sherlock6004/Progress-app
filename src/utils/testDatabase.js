@@ -30,6 +30,23 @@ const V2_STORES = {
   categories: 'id, name, color, isSystem, systemKey, updatedAt, revision, isDeleted',
 }
 
+const V3_STORES = {
+  takingActions: 'id, actionDate, categoryId, createdAt, updatedAt, revision, isDeleted',
+}
+
+const V4_STORES = {
+  tasks:
+    'id, categoryId, goalId, projectId, title, type, status, progress, useCustomWeights, createdAt, updatedAt, revision, completedAt, isDeleted',
+  takingActions: 'id, actionDate, categoryId, goalId, createdAt, updatedAt, revision, isDeleted',
+  goals: 'id, status, horizon, category, parentGoalId, targetDate',
+  milestones: 'id, goalId, status, targetDate, [goalId+order]',
+  projects: 'id, goalId, milestoneId, status, targetDate',
+  habits: 'id, category, goalId, archived',
+  habitLogs: 'id, habitId, date, &[habitId+date]',
+  dailyPlans: 'date, updatedAt',
+  notes: 'id, category, *tags, pinned, archived, linkedGoalId, linkedProjectId, linkedTaskId, dailyDate, updatedAt',
+}
+
 /**
  * Her test için benzersiz geçici veritabanı adı üretir.
  */
@@ -48,7 +65,64 @@ export function createV1TestDatabase(dbName = createUniqueTestDbName('v1')) {
 }
 
 /**
- * Gerçek database.js ile birebir aynı v1 + v2 şemalı test veritabanı örneği oluşturur.
+ * Sürüm 2 şemalı test veritabanı örneği oluşturur (v2 -> v3 migration testleri için).
+ */
+export function createV2TestDatabase(dbName = createUniqueTestDbName('v2'), { seed = true } = {}) {
+  const testDb = new Dexie(dbName)
+  testDb.version(1).stores(V1_STORES)
+  testDb
+    .version(2)
+    .stores(V2_STORES)
+    .upgrade((tx) =>
+      tx
+        .table('categories')
+        .toCollection()
+        .modify((category) => {
+          const changes = systemKeyMigration(category)
+          if (changes) Object.assign(category, changes)
+        })
+    )
+  if (seed) {
+    testDb.on('populate', (tx) => {
+      tx.table('categories').bulkAdd(
+        TEST_DEFAULT_CATEGORIES.map((c) => withMeta({ ...c, isSystem: true }))
+      )
+    })
+  }
+  return testDb
+}
+
+/**
+ * Sürüm 3 şemalı test veritabanı örneği oluşturur (v3 -> v4 migration testleri için).
+ */
+export function createV3TestDatabase(dbName = createUniqueTestDbName('v3'), { seed = true } = {}) {
+  const testDb = new Dexie(dbName)
+  testDb.version(1).stores(V1_STORES)
+  testDb
+    .version(2)
+    .stores(V2_STORES)
+    .upgrade((tx) =>
+      tx
+        .table('categories')
+        .toCollection()
+        .modify((category) => {
+          const changes = systemKeyMigration(category)
+          if (changes) Object.assign(category, changes)
+        })
+    )
+  testDb.version(3).stores(V3_STORES)
+  if (seed) {
+    testDb.on('populate', (tx) => {
+      tx.table('categories').bulkAdd(
+        TEST_DEFAULT_CATEGORIES.map((c) => withMeta({ ...c, isSystem: true }))
+      )
+    })
+  }
+  return testDb
+}
+
+/**
+ * Gerçek database.js ile birebir aynı v1 + v2 + v3 + v4 şemalı test veritabanı örneği oluşturur.
  */
 export function createTestDatabase(dbName = createUniqueTestDbName(), { seed = true } = {}) {
   const testDb = new Dexie(dbName)
@@ -67,6 +141,9 @@ export function createTestDatabase(dbName = createUniqueTestDbName(), { seed = t
           if (changes) Object.assign(category, changes)
         })
     )
+
+  testDb.version(3).stores(V3_STORES)
+  testDb.version(4).stores(V4_STORES)
 
   if (seed) {
     testDb.on('populate', (tx) => {

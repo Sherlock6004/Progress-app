@@ -1,0 +1,19 @@
+{
+  "appId": "com.progress.lifemanager",
+  "appName": "PROGRESS",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#f4f8f1",
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 800,
+      "backgroundColor": "#1b4332",
+      "showSpinner": false
+    }
+  }
+}

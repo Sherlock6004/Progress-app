@@ -98,7 +98,7 @@ export default function SubtaskItem({
             type="button"
             onClick={() => onDelete(subtask.id)}
             aria-label={labels.remove}
-            className="shrink-0 rounded-md p-1.5 text-ink-soft hover:bg-red-50 hover:text-red-700"
+            className="-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-soft hover:bg-red-50 hover:text-red-700"
           >
             <svg
               viewBox="0 0 24 24"
@@ -126,19 +126,19 @@ export default function SubtaskItem({
         onPointerUp={commitProgress}
         onKeyUp={commitProgress}
         onBlur={commitProgress}
-        className="mt-2 h-6 w-full disabled:opacity-50"
+        className="mt-1 h-11 w-full disabled:opacity-50"
         style={{ accentColor: color }}
       />
 
       {!disabled && (
         <div className="mt-1 flex flex-wrap items-center gap-2">
-          <div className="flex gap-1">
+          <div className="flex flex-wrap gap-1">
             {QUICK_VALUES.map((value) => (
               <button
                 key={value}
                 type="button"
                 onClick={() => onProgress(subtask.id, value)}
-                className={`min-h-9 rounded-md px-2.5 text-xs font-medium transition-colors ${
+                className={`min-h-11 min-w-11 rounded-md px-2 text-xs font-medium transition-colors ${
                   subtask.progress === value
                     ? 'bg-forest-800 text-white'
                     : 'bg-leaf-100 text-forest-900 hover:bg-leaf-200'
@@ -162,7 +162,7 @@ export default function SubtaskItem({
                 onChange={(event) => setWeightDraft(event.target.value)}
                 onBlur={commitWeight}
                 onKeyDown={blurOnEnter}
-                className="w-16 rounded-md border border-leaf-200 px-2 py-1.5 text-sm text-ink focus:border-forest-700 focus:outline-none"
+                className="min-h-11 w-20 rounded-md border border-leaf-200 px-2 py-2 text-sm text-ink focus:border-forest-700 focus:outline-none"
               />
             </label>
           )}

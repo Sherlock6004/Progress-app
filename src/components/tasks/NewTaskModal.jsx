@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import Modal from '../common/Modal.jsx'
+import { getGoals, getProjects } from '../../db/goalService.js'
 import {
   MAX_ACTIVE_TASKS,
   TASK_STATUS,
@@ -36,6 +37,8 @@ export default function NewTaskModal({
   defaultStatus = TASK_STATUS.BACKLOG,
   defaultType = TASK_TYPE.STANDARD,
   lockCourseMode = false,
+  defaultGoalId = null,
+  defaultProjectId = null,
 }) {
   return (
     <Modal open={open} onClose={onClose} title={lockCourseMode ? 'Yeni Ders Ekle' : 'Yeni Görev'}>
@@ -44,22 +47,48 @@ export default function NewTaskModal({
         defaultStatus={defaultStatus}
         defaultType={defaultType}
         lockCourseMode={lockCourseMode}
+        defaultGoalId={defaultGoalId}
+        defaultProjectId={defaultProjectId}
       />
     </Modal>
   )
 }
 
-function NewTaskForm({ onClose, defaultStatus, defaultType, lockCourseMode }) {
+function NewTaskForm({
+  onClose,
+  defaultStatus,
+  defaultType,
+  lockCourseMode,
+  defaultGoalId,
+  defaultProjectId,
+}) {
   const categories = useLiveQuery(() => getCategories(), [])
   const activeCount = useLiveQuery(() => getActiveTaskCount(), [])
   const universityCategory = useLiveQuery(() => getUniversityCategory(), [])
+  const goals = useLiveQuery(() => getGoals(), [])
+  const projects = useLiveQuery(() => getProjects(), [])
 
   const type = lockCourseMode ? TASK_TYPE.COURSE : defaultType
   const isCourse = type === TASK_TYPE.COURSE
 
+  const titleInputRef = useRef(null)
+
+  // Yalnızca masaüstü (fareli ve geniş) ekranlarda otomatik odakla;
+  // mobilde dialog açılır açılmaz sanal klavyenin ekranı kaplamasını önler.
+  useEffect(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(pointer: fine) and (min-width: 768px)').matches
+    ) {
+      titleInputRef.current?.focus()
+    }
+  }, [])
+
   const [title, setTitle] = useState('')
   const [pickedCategoryId, setPickedCategoryId] = useState(null)
   const [pickedStatus, setPickedStatus] = useState(null)
+  const [goalId, setGoalId] = useState(defaultGoalId ?? '')
+  const [projectId, setProjectId] = useState(defaultProjectId ?? '')
   const [useCustomWeights, setUseCustomWeights] = useState(false)
   const [error, setError] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -103,7 +132,15 @@ function NewTaskForm({ onClose, defaultStatus, defaultType, lockCourseMode }) {
     setError(null)
     setSaving(true)
     try {
-      await createTask({ title, categoryId, status, useCustomWeights, type })
+      await createTask({
+        title,
+        categoryId,
+        status,
+        useCustomWeights,
+        type,
+        goalId: goalId || null,
+        projectId: projectId || null,
+      })
       onClose()
     } catch (err) {
       showError(err)
@@ -123,11 +160,11 @@ function NewTaskForm({ onClose, defaultStatus, defaultType, lockCourseMode }) {
           {isCourse ? 'Ders Adı (Örn: Devre Analizi I)' : 'Başlık'}
         </label>
         <input
+          ref={titleInputRef}
           id="new-task-title"
           type="text"
           value={title}
           maxLength={TITLE_MAX}
-          autoFocus
           onChange={(event) => setTitle(event.target.value)}
           placeholder={isCourse ? 'Dersin adı' : 'Örn. Devre Analizi vize hazırlığı'}
           className={INPUT}
@@ -164,7 +201,7 @@ function NewTaskForm({ onClose, defaultStatus, defaultType, lockCourseMode }) {
                   type="button"
                   aria-pressed={selected}
                   onClick={() => setPickedCategoryId(c.id)}
-                  className={`flex min-h-9 items-center gap-2 rounded-full border px-3 text-sm transition-colors ${
+                  className={`flex min-h-11 items-center gap-2 rounded-full border px-3 text-sm transition-colors ${
                     selected
                       ? 'border-forest-800 bg-leaf-100 font-medium text-forest-900'
                       : 'border-leaf-200 text-ink-soft hover:bg-paper'
@@ -178,7 +215,7 @@ function NewTaskForm({ onClose, defaultStatus, defaultType, lockCourseMode }) {
             <button
               type="button"
               onClick={() => setShowNewCategory((value) => !value)}
-              className="min-h-9 rounded-full border border-dashed border-forest-700 px-3 text-sm text-forest-800 hover:bg-leaf-100"
+              className="min-h-11 rounded-full border border-dashed border-forest-700 px-3 text-sm text-forest-800 hover:bg-leaf-100"
             >
               + Yeni kategori
             </button>
@@ -195,7 +232,7 @@ function NewTaskForm({ onClose, defaultStatus, defaultType, lockCourseMode }) {
                 aria-label="Yeni kategori adı"
                 className={INPUT}
               />
-              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Kategori rengi">
+              <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Kategori rengi">
                 {SWATCHES.map((color) => (
                   <button
                     key={color}
@@ -204,18 +241,22 @@ function NewTaskForm({ onClose, defaultStatus, defaultType, lockCourseMode }) {
                     aria-checked={color === categoryColor}
                     aria-label={`Renk ${color}`}
                     onClick={() => setCategoryColor(color)}
-                    className={`h-8 w-8 rounded-full ${
-                      color === categoryColor ? 'ring-2 ring-forest-900 ring-offset-2' : ''
-                    }`}
-                    style={{ backgroundColor: color }}
-                  />
+                    className="flex h-11 w-11 items-center justify-center rounded-full"
+                  >
+                    <span
+                      className={`h-8 w-8 rounded-full ${
+                        color === categoryColor ? 'ring-2 ring-forest-900 ring-offset-2' : ''
+                      }`}
+                      style={{ backgroundColor: color }}
+                    />
+                  </button>
                 ))}
               </div>
               <button
                 type="button"
                 onClick={handleAddCategory}
                 disabled={!categoryName.trim()}
-                className="min-h-10 rounded-lg bg-forest-800 px-4 text-sm font-medium text-white hover:bg-forest-900 disabled:opacity-50"
+                className="min-h-11 rounded-lg bg-forest-800 px-4 text-sm font-medium text-white hover:bg-forest-900 disabled:opacity-50"
               >
                 Kategoriyi ekle
               </button>
@@ -273,6 +314,54 @@ function NewTaskForm({ onClose, defaultStatus, defaultType, lockCourseMode }) {
         </div>
       </fieldset>
 
+      {/* İsteğe bağlı Hedef / Proje bağlantısı */}
+      {!lockCourseMode && ((goals && goals.length > 0) || (projects && projects.length > 0)) && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {goals && goals.length > 0 && (
+            <div>
+              <label htmlFor="new-task-goal" className="mb-1 block text-xs font-medium text-ink">
+                Bağlı Hedef <span className="font-normal text-ink-soft">(isteğe bağlı)</span>
+              </label>
+              <select
+                id="new-task-goal"
+                value={goalId}
+                onChange={(e) => setGoalId(e.target.value)}
+                className={`${INPUT} min-h-11`}
+              >
+                <option value="">Hedef yok</option>
+                {goals.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {projects && projects.length > 0 && (
+            <div>
+              <label htmlFor="new-task-project" className="mb-1 block text-xs font-medium text-ink">
+                Bağlı Proje <span className="font-normal text-ink-soft">(isteğe bağlı)</span>
+              </label>
+              <select
+                id="new-task-project"
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                className={`${INPUT} min-h-11`}
+              >
+                <option value="">Proje yok</option>
+                {projects
+                  .filter((p) => !goalId || !p.goalId || p.goalId === goalId)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Ağırlık modu */}
       <fieldset>
         <legend className="mb-1.5 text-sm font-medium text-ink">İlerleme hesabı</legend>
@@ -325,14 +414,14 @@ function NewTaskForm({ onClose, defaultStatus, defaultType, lockCourseMode }) {
         <button
           type="button"
           onClick={onClose}
-          className="min-h-10 rounded-lg bg-leaf-100 px-4 text-sm font-medium text-forest-900 hover:bg-leaf-200"
+          className="min-h-11 rounded-lg bg-leaf-100 px-4 text-sm font-medium text-forest-900 hover:bg-leaf-200"
         >
           Vazgeç
         </button>
         <button
           type="submit"
           disabled={saving || !title.trim() || !categoryId}
-          className="min-h-10 rounded-lg bg-forest-800 px-4 text-sm font-medium text-white hover:bg-forest-900 disabled:opacity-50"
+          className="min-h-11 rounded-lg bg-forest-800 px-4 text-sm font-medium text-white hover:bg-forest-900 disabled:opacity-50"
         >
           {isCourse ? 'Dersi oluştur' : 'Görevi oluştur'}
         </button>

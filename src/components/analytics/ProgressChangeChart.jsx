@@ -78,23 +78,33 @@ export default function ProgressChangeChart({ series, hasData }) {
       empty={!hasData}
       emptyText="Bu aralıkta henüz ilerleme değişimi yok."
     >
-      <div className="h-56 w-full">
+      <div className="h-56 w-full min-w-0">
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={days} margin={{ top: 8, right: 8, bottom: 0, left: -12 }}>
+          <BarChart data={days} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#d8f3dc" />
-            <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#5b6b63' }} minTickGap={14} />
+            <XAxis
+              dataKey="label"
+              tick={{ fontSize: 11, fill: '#5b6b63' }}
+              minTickGap={24}
+              interval="preserveStartEnd"
+            />
             {/* Alan her zaman 0'ı içerir ve en az [x, 1] genişliktedir: tüm günler 0 ise de
                 eksen çökmez. Negatif değerler 0 çizgisinin altına, pozitifler üstüne çizilir. */}
             <YAxis
               allowDecimals={false}
               domain={[(dataMin) => Math.min(dataMin, 0), (dataMax) => Math.max(dataMax, 1)]}
               tick={{ fontSize: 11, fill: '#5b6b63' }}
-              width={40}
+              width={44}
               unit="%"
             />
-            <Tooltip content={<ChangeTooltip />} cursor={{ fill: '#d8f3dc55' }} />
+            <Tooltip
+              content={<ChangeTooltip />}
+              cursor={{ fill: '#d8f3dc55' }}
+              allowEscapeViewBox={{ x: false, y: true }}
+              wrapperStyle={{ maxWidth: 'min(220px, calc(100vw - 3rem))', pointerEvents: 'none', zIndex: 10 }}
+            />
             <ReferenceLine y={0} stroke="#5b6b63" />
-            <Bar dataKey="netChange" name="Net değişim">
+            <Bar dataKey="netChange" name="Net değişim" maxBarSize={36}>
               {days.map((day) => (
                 <Cell
                   key={day.date}

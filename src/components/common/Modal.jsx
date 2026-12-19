@@ -1,11 +1,18 @@
 import { useEffect, useRef } from 'react'
+import { pushBackEntry } from '../../utils/backStack.js'
 
 // Tarayıcının yerleşik <dialog> öğesini kullanır: Esc tuşu, odak yönetimi ve
 // arka planın tıklanamaz olması hazır gelir. Mobilde alttan açılan panel,
 // masaüstünde ortada kart olarak görünür.
+// Açıkken Android geri tuşu / tarayıcı geri hareketi önce bu modalı kapatır.
 
-export default function Modal({ open, onClose, title, children }) {
+export default function Modal({ open, onClose, title, dismissible = true, children }) {
   const dialogRef = useRef(null)
+  // Geri tuşu dinleyicisi her zaman en güncel onClose ve dismissible durumunu okur.
+  const stateRef = useRef({ onClose, dismissible })
+  useEffect(() => {
+    stateRef.current = { onClose, dismissible }
+  }, [onClose, dismissible])
 
   // open prop'u değişince dialog'u tarayıcı API'siyle aç/kapat.
   useEffect(() => {
@@ -13,6 +20,17 @@ export default function Modal({ open, onClose, title, children }) {
     if (!dialog) return
     if (open && !dialog.open) dialog.showModal()
     if (!open && dialog.open) dialog.close()
+  }, [open])
+
+  // Modal açıkken geçmişe tek bir kayıt ekle; geri tuşu modalı kapatsın.
+  // İşlem sürerken (dismissible=false) geri tuşu modalı kapatmaz ve kaydı korur.
+  useEffect(() => {
+    if (!open) return undefined
+    return pushBackEntry(() => {
+      if (!stateRef.current.dismissible) return false
+      stateRef.current.onClose?.()
+      return true
+    })
   }, [open])
 
   // Modal açıkken arkadaki sayfanın kaymasını engelle.
@@ -25,31 +43,42 @@ export default function Modal({ open, onClose, title, children }) {
     }
   }, [open])
 
+  function requestClose() {
+    if (!dismissible) return
+    onClose()
+  }
+
   return (
     <dialog
       ref={dialogRef}
       onCancel={(event) => {
         // Esc: tarayıcının kendi kapatmasını durdur, kapatma kararını üst bileşene bırak.
         event.preventDefault()
-        onClose()
+        requestClose()
       }}
       onClick={(event) => {
         // Yalnızca boş arka plana (dialog'un kendisine) tıklanınca kapat.
-        if (event.target === dialogRef.current) onClose()
+        if (event.target === dialogRef.current) requestClose()
       }}
-      className="m-0 h-dvh max-h-none w-screen max-w-none items-end justify-center bg-transparent p-0 text-ink open:flex md:items-center backdrop:bg-black/40"
+      className="m-0 h-dvh max-h-none w-screen max-w-none items-end justify-center overscroll-contain bg-transparent p-0 text-ink open:flex md:items-center backdrop:bg-black/40"
     >
+      {/* Kısa ekranlarda ve sanal klavye açıkken içerik kendi içinde kayar;
+          üstte durum çubuğu (safe-area) için pay bırakılır, kaydırma arkaya taşmaz. */}
       <div
-        className="max-h-[92dvh] w-full overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl md:max-w-lg md:rounded-2xl"
-        style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}
+        className="w-full overflow-y-auto overscroll-contain rounded-t-2xl bg-white p-5 shadow-xl md:max-w-lg md:rounded-2xl"
+        style={{
+          maxHeight: 'calc(100dvh - max(1.5rem, env(safe-area-inset-top)))',
+          paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))',
+        }}
       >
         <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold text-forest-900">{title}</h2>
+          <h2 className="min-w-0 break-words text-lg font-semibold text-forest-900">{title}</h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={requestClose}
+            disabled={!dismissible}
             aria-label="Kapat"
-            className="rounded-lg p-2 text-ink-soft hover:bg-leaf-100"
+            className="-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-soft hover:bg-leaf-100 disabled:opacity-40"
           >
             <svg
               viewBox="0 0 24 24"
@@ -58,6 +87,7 @@ export default function Modal({ open, onClose, title, children }) {
               stroke="currentColor"
               strokeWidth="2"
               strokeLinecap="round"
+              aria-hidden="true"
             >
               <path d="M6 6l12 12M18 6L6 18" />
             </svg>

@@ -38,7 +38,7 @@ function GraduationCapIcon({ className }) {
 }
 
 const BTN =
-  'min-h-10 rounded-lg px-3.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50'
+  'min-h-11 rounded-lg px-3.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50'
 const BTN_PRIMARY = `${BTN} bg-forest-800 text-white hover:bg-forest-900`
 const BTN_SOFT = `${BTN} bg-leaf-100 text-forest-900 hover:bg-leaf-200`
 
@@ -56,8 +56,11 @@ function formatDate(iso) {
 export default function TaskCard({
   task,
   category,
+  goal = null,
+  project = null,
   defaultExpanded = false,
   onGoDashboard,
+  onOpenGoal,
 }) {
   const cat = category ?? FALLBACK_CATEGORY
   const [expanded, setExpanded] = useState(defaultExpanded)
@@ -130,6 +133,30 @@ export default function TaskCard({
                 Ders
               </span>
             )}
+            {goal && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onOpenGoal?.(goal.id)
+                }}
+                className="inline-flex items-center rounded-full bg-leaf-100 px-2.5 py-0.5 text-xs font-medium text-forest-900 hover:bg-leaf-200"
+              >
+                Hedef: {goal.title}
+              </button>
+            )}
+            {project && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onOpenGoal?.(project.goalId ?? null)
+                }}
+                className="inline-flex items-center rounded-full bg-mist px-2.5 py-0.5 text-xs font-medium text-forest-900 hover:bg-leaf-100"
+              >
+                Proje: {project.title}
+              </button>
+            )}
           </div>
           <h3 className="mt-1.5 break-words text-base font-semibold text-forest-900">
             {task.title}
@@ -150,7 +177,7 @@ export default function TaskCard({
             type="button"
             aria-expanded={expanded}
             aria-label={`${isCourse ? 'Konuları' : 'Alt görevleri'} ${expanded ? 'gizle' : 'göster'}`}
-            className="rounded-md p-1.5 text-ink-soft hover:bg-leaf-100"
+            className="-mr-2 flex h-11 w-11 items-center justify-center rounded-lg text-ink-soft hover:bg-leaf-100"
           >
             <svg
               viewBox="0 0 24 24"
@@ -209,15 +236,19 @@ export default function TaskCard({
               aria-label="Özel ağırlık"
               disabled={archived}
               onClick={() => run(() => setTaskWeightMode(task.id, !task.useCustomWeights))}
-              className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
-                task.useCustomWeights ? 'bg-forest-700' : 'bg-slate-300'
-              }`}
+              className="-my-2 -mr-1 flex h-11 w-12 shrink-0 items-center justify-center rounded-lg disabled:opacity-50"
             >
               <span
-                className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                  task.useCustomWeights ? 'translate-x-5' : ''
+                className={`relative h-6 w-11 rounded-full transition-colors ${
+                  task.useCustomWeights ? 'bg-forest-700' : 'bg-slate-300'
                 }`}
-              />
+              >
+                <span
+                  className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                    task.useCustomWeights ? 'translate-x-5' : ''
+                  }`}
+                />
+              </span>
             </button>
           </div>
 
@@ -256,7 +287,7 @@ export default function TaskCard({
                 onChange={(event) => setNewTitle(event.target.value)}
                 placeholder={isCourse ? 'Yeni konu ekle…' : 'Yeni alt görev ekle…'}
                 aria-label={isCourse ? 'Yeni konu başlığı' : 'Yeni alt görev başlığı'}
-                className="min-w-0 flex-1 rounded-lg border border-leaf-200 px-3 py-2 text-sm focus:border-forest-700 focus:outline-none"
+                className="min-h-11 min-w-0 flex-1 rounded-lg border border-leaf-200 px-3 py-2 text-sm focus:border-forest-700 focus:outline-none"
               />
               <button type="submit" disabled={!newTitle.trim()} className={BTN_SOFT}>
                 Ekle
@@ -281,7 +312,7 @@ export default function TaskCard({
             <button
               type="button"
               onClick={onGoDashboard}
-              className="mt-2 rounded-md bg-amber-100 px-3 py-1.5 text-xs font-medium hover:bg-amber-200"
+              className="mt-2 min-h-11 rounded-md bg-amber-100 px-3.5 py-2 text-xs font-medium hover:bg-amber-200"
             >
               Ana Panele git
             </button>
@@ -317,7 +348,7 @@ export default function TaskCard({
         <button
           type="button"
           onClick={() => setConfirmDelete(true)}
-          className="ml-auto min-h-10 rounded-lg px-3 text-sm text-ink-soft hover:bg-red-50 hover:text-red-700"
+          className="ml-auto min-h-11 min-w-11 rounded-lg px-3 text-sm text-ink-soft hover:bg-red-50 hover:text-red-700"
         >
           Sil
         </button>

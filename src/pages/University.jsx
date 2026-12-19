@@ -67,7 +67,7 @@ export default function University({ onNavigate }) {
 
   const visible = filter === 'all' ? courses : courses.filter((c) => c.status === filter)
   const slotsFull = activeCount >= MAX_ACTIVE_TASKS
-  const goDashboard = onNavigate ? () => onNavigate('dashboard') : undefined
+  const goTasks = onNavigate ? () => onNavigate('tasks') : undefined
 
   return (
     <div className="space-y-5">
@@ -81,7 +81,7 @@ export default function University({ onNavigate }) {
         <button
           type="button"
           onClick={() => setModalOpen(true)}
-          className="min-h-10 rounded-lg bg-forest-800 px-4 text-sm font-medium text-white hover:bg-forest-900"
+          className="min-h-11 rounded-lg bg-forest-800 px-4 text-sm font-medium text-white hover:bg-forest-900"
         >
           + Yeni Ders Ekle
         </button>
@@ -116,13 +116,13 @@ export default function University({ onNavigate }) {
             Aktif slotların hepsi dolu ({activeCount} / {MAX_ACTIVE_TASKS}). Bir dersi aktifleştirmek
             için önce aktif görev veya derslerden birini "Beklemeye Al" ya da "Arşivle".
           </p>
-          {goDashboard && (
+          {goTasks && (
             <button
               type="button"
-              onClick={goDashboard}
-              className="rounded-md bg-amber-100 px-3 py-1.5 text-xs font-medium hover:bg-amber-200"
+              onClick={goTasks}
+              className="min-h-11 rounded-md bg-amber-100 px-3.5 py-2 text-xs font-medium hover:bg-amber-200"
             >
-              Ana Panele git
+              Aktif görevlere git
             </button>
           )}
         </div>
@@ -137,7 +137,7 @@ export default function University({ onNavigate }) {
             role="tab"
             aria-selected={filter === item.key}
             onClick={() => setFilter(item.key)}
-            className={`min-h-10 rounded-lg px-2 text-xs font-medium transition-colors sm:text-sm ${
+            className={`min-h-11 rounded-lg px-2 text-xs font-medium transition-colors sm:text-sm ${
               filter === item.key ? 'bg-white text-forest-900 shadow-sm' : 'text-ink-soft'
             }`}
           >
@@ -157,7 +157,7 @@ export default function University({ onNavigate }) {
               key={course.id}
               task={course}
               category={categoryById.get(course.categoryId)}
-              onGoDashboard={goDashboard}
+              onGoDashboard={goTasks}
             />
           ))}
         </div>

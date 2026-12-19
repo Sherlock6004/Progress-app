@@ -57,17 +57,21 @@
       console.log = (...args) => log(args.join(' '))
       console.error = (...args) => log('ERROR: ' + args.join(' '), 'fail')
 
+      let fatal = null
+      let totals = { passed: 0, failed: 0, total: 0 }
       try {
         const result = await runAllTests()
         const passed = result.passed
         const failed = result.failed
         const total = result.total
+        totals = { passed, failed, total }
 
         summary.className = 'summary ' + (failed === 0 ? 'pass' : 'fail')
         summary.textContent = `Sonuç: ${total} test | ✅ ${passed} PASS | ❌ ${failed} FAIL`
 
         status.textContent = failed === 0 ? '✅ Tamamlandı' : '❌ Bazı testler başarısız'
       } catch (e) {
+        fatal = e?.message || String(e)
         log('KRİTİK HATA: ' + e.message, 'fail')
         console.error(e)
         summary.className = 'summary fail'
@@ -77,11 +81,13 @@
         console.log = originalLog
         console.error = originalError
         runBtn.disabled = false
+        // Otomatik çalıştırıcı (scripts/run-browser-tests.mjs) sonucu buradan okur.
+        window.__PROGRESS_TEST_RESULT__ = { ...totals, fatal, log: output.innerText }
       }
     }
 
-    // Sayfa yüklendiğinde otomatik başlatma (isteğe bağlı)
-    // runTests()
+    // ?autorun=1 ile açılırsa testler otomatik başlar (npm test).
+    if (new URLSearchParams(location.search).has('autorun')) runTests()
 
     // Buton event listener (module scope içinde çalışır)
     runBtn.addEventListener('click', runTests)

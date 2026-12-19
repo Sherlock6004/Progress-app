@@ -13,7 +13,7 @@ export default function RangeSelector({ value, onChange }) {
           role="tab"
           aria-selected={value === option.days}
           onClick={() => onChange(option.days)}
-          className={`min-h-9 rounded-lg px-3 text-sm font-medium transition-colors ${
+          className={`min-h-11 rounded-lg px-3.5 text-sm font-medium transition-colors ${
             value === option.days ? 'bg-white text-forest-900 shadow-sm' : 'text-ink-soft'
           }`}
         >

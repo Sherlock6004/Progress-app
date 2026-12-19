@@ -7,12 +7,18 @@ import DailyActivityChart from '../components/analytics/DailyActivityChart.jsx'
 import ProgressChangeChart from '../components/analytics/ProgressChangeChart.jsx'
 import CategoryChart from '../components/analytics/CategoryChart.jsx'
 import ProgressFeed from '../components/analytics/ProgressFeed.jsx'
-import { STREAK_LOOKBACK_DAYS, getAnalyticsOverview } from '../services/analyticsService.js'
+import LifeAnalyticsCharts from '../components/analytics/LifeAnalyticsCharts.jsx'
+import {
+  STREAK_LOOKBACK_DAYS,
+  getAnalyticsOverview,
+  getLifeAnalyticsOverview,
+} from '../services/analyticsService.js'
 
 export default function Analytics() {
   const [rangeDays, setRangeDays] = useState(7)
-  // Canlı sorgu: görev/ilerleme/aktivite kayıtları değişince sayfa kendiliğinden yenilenir.
+  // Canlı sorgu: görev/ilerleme/aktivite/yaşam kayıtları değişince sayfa kendiliğinden yenilenir.
   const overview = useLiveQuery(() => getAnalyticsOverview(rangeDays), [rangeDays])
+  const lifeOverview = useLiveQuery(() => getLifeAnalyticsOverview(rangeDays), [rangeDays])
 
   if (overview === undefined) {
     return <p className="text-sm text-ink-soft">Yükleniyor…</p>
@@ -83,6 +89,7 @@ export default function Analytics() {
       </div>
 
       <CategoryChart categories={categories} />
+      <LifeAnalyticsCharts lifeOverview={lifeOverview} />
       <ProgressFeed feed={feed} />
     </div>
   )

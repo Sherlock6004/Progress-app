@@ -15,6 +15,11 @@
   --color-ink-soft: #5b6b63;  /* ikincil yazı */
 }
 
+/* Mobil alt menünün yüksekliği + iPhone ev çubuğu (safe-area) kadar alt boşluk. */
+@utility pb-safe-nav {
+  padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+}
+
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
@@ -30,9 +35,22 @@
 
   button {
     cursor: pointer;
+    /* Çift dokunmada yakınlaştırmayı ve dokunma gecikmesini kaldırır. */
+    touch-action: manipulation;
   }
 
   button:disabled {
     cursor: not-allowed;
+  }
+}
+
+/* iOS Safari / PWA, 16px'ten küçük yazılı form alanına odaklanınca sayfayı yakınlaştırır.
+   Mobil genişlikte metin giren alanlar en az 16px olur. Bu kural bilerek katman (layer)
+   dışında: Tailwind'in text-sm gibi yardımcı sınıflarını yalnızca mobilde geçersiz kılar. */
+@media (max-width: 767px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+  select,
+  textarea {
+    font-size: 16px;
   }
 }

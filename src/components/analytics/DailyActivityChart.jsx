@@ -24,14 +24,30 @@ export default function DailyActivityChart({ series, hasData }) {
       empty={!hasData}
       emptyText="Bu aralıkta henüz aktivite kaydı yok. Bir görev oluşturup ilerlettiğinde burada görünür."
     >
-      <div className="h-56 w-full">
+      <div className="h-56 w-full min-w-0">
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={series} margin={{ top: 8, right: 8, bottom: 0, left: -12 }}>
+          <BarChart data={series} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#d8f3dc" />
-            <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#5b6b63' }} minTickGap={14} />
-            <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#5b6b63' }} width={40} />
-            <Tooltip content={<ActivityTooltip />} cursor={{ fill: '#d8f3dc55' }} />
-            <Bar dataKey="activityCount" name="Aktivite (işlem sayısı)" fill="#40916c" radius={[4, 4, 0, 0]} />
+            <XAxis
+              dataKey="label"
+              tick={{ fontSize: 11, fill: '#5b6b63' }}
+              minTickGap={24}
+              interval="preserveStartEnd"
+            />
+            <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#5b6b63' }} width={32} />
+            <Tooltip
+              content={<ActivityTooltip />}
+              cursor={{ fill: '#d8f3dc55' }}
+              allowEscapeViewBox={{ x: false, y: true }}
+              wrapperStyle={{ maxWidth: 'min(220px, calc(100vw - 3rem))', pointerEvents: 'none', zIndex: 10 }}
+            />
+            <Bar
+              dataKey="activityCount"
+              name="Aktivite (işlem sayısı)"
+              fill="#40916c"
+              radius={[4, 4, 0, 0]}
+              maxBarSize={36}
+            />
           </BarChart>
         </ResponsiveContainer>
       </div>
